@@ -6,6 +6,13 @@
     <string name="open_menu">Открыть меню</string>
     <string name="item_knowledge">Знания</string>
     <string name="item_map">Карта</string>
-    <string name="load_map_image">Загрузить изображение</string>
     <string name="map_image_description">Изображение карты</string>
+    <string name="map_list">Все карты</string>
+    <string name="add_map">Добавить карту</string>
+    <string name="untitled_map">Карта без названия</string>
+    <string name="no_maps">Добавьте изображение первой карты вашего мира.</string>
+    <string name="map_import_error">Не удалось добавить карту. Проверьте изображение и свободное место.</string>
+    <string name="map_storage_error">Не удалось открыть хранилище карт.</string>
+    <string name="map_preview_error">Не удалось открыть изображение этой карты.</string>
+    <string name="retry_maps">Повторить попытку</string>
 </resources>
