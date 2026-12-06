@@ -159,12 +159,12 @@
                     android:layout_height="0dp"
                     android:layout_weight="1">
 
-                    <ImageView
+                    <ru.glashiii.Verdensvogter.maps.InteractiveMapView
                         android:id="@+id/mapImage"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:contentDescription="@string/map_image_description"
-                        android:scaleType="fitCenter" />
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/mapStatus"
@@ -184,6 +184,57 @@
                         android:visibility="gone" />
 
                 </FrameLayout>
+
+                <LinearLayout
+                    android:id="@+id/mapTools"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/markerListButton"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:text="@string/marker_list" />
+
+                    <androidx.appcompat.widget.AppCompatImageButton
+                        android:id="@+id/zoomOutButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/map_zoom_out"
+                        android:padding="12dp"
+                        app:srcCompat="@drawable/ic_remove_24"
+                        app:tint="@color/map_control_tint" />
+
+                    <androidx.appcompat.widget.AppCompatImageButton
+                        android:id="@+id/zoomInButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/map_zoom_in"
+                        android:padding="12dp"
+                        app:srcCompat="@drawable/ic_add_24"
+                        app:tint="@color/map_control_tint" />
+
+                    <androidx.appcompat.widget.AppCompatImageButton
+                        android:id="@+id/resetZoomButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/map_zoom_reset"
+                        android:padding="12dp"
+                        app:srcCompat="@drawable/ic_fit_screen_24"
+                        app:tint="@color/map_control_tint" />
+
+                </LinearLayout>
 
             </LinearLayout>
 

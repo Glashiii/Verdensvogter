@@ -7,7 +7,9 @@ import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -20,6 +22,7 @@ internal data class MapsState(
     val maps: List<MapEntity> = emptyList(),
     val selectedMapId: String? = null,
     val preview: Bitmap? = null,
+    val markers: List<MapMarker> = emptyList(),
     val ready: Boolean = false,
     val busy: Boolean = false,
     @get:StringRes val error: Int? = null,
@@ -45,6 +48,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             maps = maps,
             selectedMapId = selected?.id,
             preview = selected?.let { previewOrNull(it.id) },
+            markers = selected?.let { repository.listMarkers(it.id) }.orEmpty(),
             ready = true,
         )
     }
@@ -53,8 +57,9 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         if (state.value.maps.none { it.id == id }) return
         updateMaps(R.string.map_storage_error) { current ->
             val preview = previewOrNull(id)
+            val markers = repository.listMarkers(id)
             repository.selectMap(id)
-            current.copy(selectedMapId = id, preview = preview)
+            current.copy(selectedMapId = id, preview = preview, markers = markers)
         }
     }
 
@@ -64,7 +69,34 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             maps = listOf(imported.map) + current.maps,
             selectedMapId = imported.map.id,
             preview = imported.preview,
+            markers = emptyList(),
         )
+    }
+
+    fun saveMarker(marker: MapMarker): Deferred<Boolean> = viewModelScope.async {
+        val stateBeforeSave = state.value
+        if (stateBeforeSave.selectedMapId != marker.mapId || marker.title.isBlank()) return@async false
+        val targetId = marker.linkedMapId
+        if (targetId != null && (targetId == marker.mapId || stateBeforeSave.maps.none { it.id == targetId })) {
+            return@async false
+        }
+        runOperation(error = null) { current ->
+            repository.saveMarker(marker)
+            val markers = if (current.markers.any { it.id == marker.id }) {
+                current.markers.map { if (it.id == marker.id) marker else it }
+            } else {
+                current.markers + marker
+            }
+            current.copy(markers = markers)
+        }
+    }
+
+    fun deleteMarker(marker: MapMarker) {
+        if (state.value.selectedMapId != marker.mapId) return
+        updateMaps(R.string.marker_delete_error) { current ->
+            repository.deleteMarker(marker)
+            current.copy(markers = current.markers.filterNot { it.id == marker.id })
+        }
     }
 
     fun dismissError() {
@@ -79,20 +111,29 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         }
 
     private fun updateMaps(@StringRes error: Int, operation: (MapsState) -> MapsState) {
+        viewModelScope.launch { runOperation(error, operation) }
+    }
+
+    private suspend fun runOperation(
+        @StringRes error: Int?,
+        operation: (MapsState) -> MapsState,
+    ): Boolean {
         val current = mutableState.value
-        if (current.busy) return
-        mutableState.value = current.copy(busy = true, error = null)
-        viewModelScope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) { operation(current.copy(error = null)) }
-            } catch (_: IOException) {
-                current.copy(error = error)
-            } catch (_: SecurityException) {
-                current.copy(error = error)
-            } catch (_: SQLiteException) {
-                current.copy(error = error)
+        if (current.busy) return false
+        val idle = current.copy(error = null)
+        mutableState.value = idle.copy(busy = true)
+        var result = idle
+        try {
+            result = withContext(Dispatchers.IO) { operation(idle) }
+            return true
+        } catch (failure: Exception) {
+            if (failure !is IOException && failure !is SecurityException && failure !is SQLiteException) {
+                throw failure
             }
-            mutableState.value = result.copy(busy = false)
+            result = idle.copy(error = error)
+            return false
+        } finally {
+            mutableState.value = result
         }
     }
 }

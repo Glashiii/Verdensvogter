@@ -1,0 +1,40 @@
+package ru.glashiii.Verdensvogter.maps
+
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+internal data class MapPosition(val x: Double, val y: Double) {
+    init {
+        require(x in 0.0..1.0 && y in 0.0..1.0)
+    }
+}
+
+@Entity(
+    tableName = "map_markers",
+    foreignKeys = [
+        ForeignKey(
+            entity = MapEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["mapId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = MapEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["linkedMapId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
+    indices = [Index("mapId"), Index("linkedMapId")],
+)
+internal data class MapMarker(
+    @PrimaryKey val id: String,
+    val mapId: String,
+    @Embedded val position: MapPosition,
+    val title: String,
+    val description: String,
+    val linkedMapId: String? = null,
+)

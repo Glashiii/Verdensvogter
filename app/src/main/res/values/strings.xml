@@ -15,4 +15,26 @@
     <string name="map_storage_error">Не удалось открыть хранилище карт.</string>
     <string name="map_preview_error">Не удалось открыть изображение этой карты.</string>
     <string name="retry_maps">Повторить попытку</string>
+    <string name="map_zoom_in">Увеличить масштаб</string>
+    <string name="map_zoom_out">Уменьшить масштаб</string>
+    <string name="map_zoom_reset">Показать карту целиком</string>
+    <string name="marker_list">Метки</string>
+    <string name="marker_list_empty">Удерживайте точку на карте, чтобы добавить метку.</string>
+    <string name="marker_add">Новая метка</string>
+    <string name="marker_add_at_center">Добавить метку в центре видимой области</string>
+    <string name="marker_edit">Изменить</string>
+    <string name="marker_title">Название</string>
+    <string name="marker_description">Описание</string>
+    <string name="marker_no_description">У метки пока нет описания.</string>
+    <string name="marker_title_required">Введите название метки.</string>
+    <string name="marker_save">Сохранить</string>
+    <string name="marker_save_error">Не удалось сохранить метку. Повторите попытку.</string>
+    <string name="marker_close">Закрыть</string>
+    <string name="marker_delete">Удалить</string>
+    <string name="marker_delete_confirm">Удалить метку «%1$s»?</string>
+    <string name="marker_delete_error">Не удалось удалить метку.</string>
+    <string name="marker_choose_map">Связать с другой картой</string>
+    <string name="marker_no_map_link">Без ссылки на карту</string>
+    <string name="marker_linked_map">Связанная карта — %1$s</string>
+    <string name="marker_open_map">Открыть карту «%1$s»</string>
 </resources>

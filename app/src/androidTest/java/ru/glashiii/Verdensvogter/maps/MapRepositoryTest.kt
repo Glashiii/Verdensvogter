@@ -18,7 +18,7 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class MapRepositoryTest {
     @Test
-    fun savesBothMapsAndRestoresSelectionAfterReopeningDatabase() {
+    fun restoresMapsSelectionAndTheirOwnMarkersAfterReopeningDatabase() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "maps-test-${UUID.randomUUID()}.db"
         val testFiles = File(app.cacheDir, databaseName).apply { mkdirs() }
@@ -38,6 +38,23 @@ class MapRepositoryTest {
             val secondId = repository.importMap(Uri.fromFile(source)).map.id
             repository.selectMap(firstId)
 
+            val marker = MapMarker(
+                id = UUID.randomUUID().toString(),
+                mapId = firstId,
+                position = MapPosition(0.25, 0.72),
+                title = "Harbor",
+                description = "",
+            )
+            val otherMarker = marker.copy(id = UUID.randomUUID().toString(), mapId = secondId)
+            val editedMarker = marker.copy(
+                title = "Old Harbor",
+                description = "A port in the north.",
+                linkedMapId = secondId,
+            )
+            repository.saveMarker(marker)
+            repository.saveMarker(otherMarker)
+            repository.saveMarker(editedMarker)
+
             val invalidImage = File(testFiles, "invalid.png").apply { writeText("invalid image") }
             assertThrows(IOException::class.java) {
                 repository.importMap(Uri.fromFile(invalidImage))
@@ -54,6 +71,13 @@ class MapRepositoryTest {
             assertEquals(40, restored.width)
             assertEquals(20, restored.height)
             assertEquals(40, reopened.loadPreview(secondId).width)
+            assertEquals(listOf(editedMarker), reopened.listMarkers(firstId))
+            assertEquals(listOf(otherMarker), reopened.listMarkers(secondId))
+            reopened.deleteMarker(otherMarker)
+            assertEquals(emptyList<MapMarker>(), reopened.listMarkers(secondId))
+            assertEquals(listOf(editedMarker), reopened.listMarkers(firstId))
+            reopened.saveMarker(editedMarker.copy(linkedMapId = null))
+            assertEquals(listOf(editedMarker.copy(linkedMapId = null)), reopened.listMarkers(firstId))
         } finally {
             database.close()
             app.deleteDatabase(databaseName)

@@ -16,8 +16,13 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
 import ru.glashiii.Verdensvogter.databinding.ActivityMarkdownBinding
+import ru.glashiii.Verdensvogter.databinding.DialogLinkedMarkerBinding
+import ru.glashiii.Verdensvogter.maps.MapMarker
+import ru.glashiii.Verdensvogter.maps.MapPosition
+import ru.glashiii.Verdensvogter.maps.MarkerEditorDialog
 import ru.glashiii.Verdensvogter.maps.MapsState
 import ru.glashiii.Verdensvogter.maps.MapsViewModel
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
     private val mapsViewModel: MapsViewModel by viewModels()
@@ -34,14 +39,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMarkdownBinding.inflate(layoutInflater)
         setContentView(binding.root)
         showMaps(savedInstanceState?.getBoolean(SHOW_MAPS, true) ?: true)
-        binding.loadMapButton.setOnClickListener {
-            if (mapsViewModel.state.value.ready) {
-                selectMapImage.launch(arrayOf("image/*"))
-            } else {
-                mapsViewModel.loadMaps()
-            }
-        }
-        binding.mapListButton.setOnClickListener { showMapList() }
+        configureMapControls()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 mapsViewModel.state.collect(::renderMaps)
@@ -85,6 +83,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun configureMapControls() {
+        binding.loadMapButton.setOnClickListener {
+            if (mapsViewModel.state.value.ready) {
+                selectMapImage.launch(arrayOf("image/*"))
+            } else {
+                mapsViewModel.loadMaps()
+            }
+        }
+        binding.mapListButton.setOnClickListener { showMapList() }
+        binding.markerListButton.setOnClickListener { showMarkerList() }
+        binding.zoomInButton.setOnClickListener { binding.mapImage.zoomIn() }
+        binding.zoomOutButton.setOnClickListener { binding.mapImage.zoomOut() }
+        binding.resetZoomButton.setOnClickListener { binding.mapImage.resetZoom() }
+        binding.mapImage.onZoomChanged = ::updateZoomControls
+        binding.mapImage.onMarkerTapped = ::showMarker
+        binding.mapImage.onAddMarker = ::addMarker
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(SHOW_MAPS, binding.mapContent.isVisible)
@@ -114,14 +130,92 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showMarkerList() {
+        val state = mapsViewModel.state.value
+        if (state.busy || state.preview == null) return
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.marker_list)
+            .setNegativeButton(R.string.marker_close, null)
+        if (state.markers.isEmpty()) {
+            dialog.setMessage(R.string.marker_list_empty)
+        } else {
+            dialog.setItems(state.markers.map { it.title }.toTypedArray()) { _, index ->
+                val marker = state.markers[index]
+                binding.mapImage.centerOn(marker.position)
+                showMarker(marker)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun addMarker(position: MapPosition) {
+        val state = mapsViewModel.state.value
+        val mapId = state.selectedMapId ?: return
+        if (state.busy || state.preview == null) return
+        editMarker(
+            MapMarker(
+                id = UUID.randomUUID().toString(),
+                mapId = mapId,
+                position = position,
+                title = "",
+                description = "",
+            ),
+        )
+    }
+
+    private fun showMarker(marker: MapMarker) {
+        val linkedMap = mapsViewModel.state.value.maps.find { it.id == marker.linkedMapId }
+        val description = marker.description.ifBlank { getString(R.string.marker_no_description) }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(marker.title)
+            .setPositiveButton(R.string.marker_edit) { _, _ -> editMarker(marker) }
+            .setNegativeButton(R.string.marker_close, null)
+            .setNeutralButton(R.string.marker_delete) { _, _ ->
+                MaterialAlertDialogBuilder(this)
+                    .setMessage(getString(R.string.marker_delete_confirm, marker.title))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.marker_delete) { _, _ -> mapsViewModel.deleteMarker(marker) }
+                    .show()
+            }
+        if (linkedMap == null) {
+            builder.setMessage(description).show()
+        } else {
+            val details = DialogLinkedMarkerBinding.inflate(layoutInflater)
+            details.markerDetails.text = description
+            details.openLinkedMap.text = getString(R.string.marker_open_map, linkedMap.title)
+            val dialog = builder.setView(details.root).create()
+            details.openLinkedMap.setOnClickListener {
+                dialog.dismiss()
+                mapsViewModel.selectMap(linkedMap.id)
+            }
+            dialog.show()
+        }
+    }
+
+    private fun editMarker(marker: MapMarker) {
+        MarkerEditorDialog.newInstance(marker).show(supportFragmentManager, MARKER_EDITOR_TAG)
+    }
+
+    private fun updateZoomControls() {
+        val map = binding.mapImage
+        binding.zoomInButton.isEnabled = map.isEnabled && map.canZoomIn
+        val zoomedIn = map.isEnabled && map.canZoomOut
+        binding.zoomOutButton.isEnabled = zoomedIn
+        binding.resetZoomButton.isEnabled = zoomedIn
+    }
+
     private fun renderMaps(state: MapsState) {
         binding.mapTitle.text = state.selectedMap?.title ?: getString(R.string.item_map)
         binding.mapListButton.isEnabled = !state.busy && state.maps.isNotEmpty()
         binding.loadMapButton.isEnabled = !state.busy
         binding.loadMapButton.setText(if (state.ready) R.string.add_map else R.string.retry_maps)
         binding.mapProgress.isVisible = state.busy
-        binding.mapImage.setImageBitmap(state.preview)
+        binding.mapImage.isEnabled = !state.busy
+        binding.mapImage.showMap(state.selectedMapId, state.preview, state.markers)
         binding.mapImage.isVisible = state.preview != null
+        binding.mapTools.isVisible = state.preview != null
+        binding.markerListButton.isEnabled = !state.busy
+        updateZoomControls()
         val status = when {
             state.busy -> null
             !state.ready -> R.string.map_storage_error
@@ -141,5 +235,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SHOW_MAPS = "show_maps"
+        const val MARKER_EDITOR_TAG = "marker_editor"
     }
 }

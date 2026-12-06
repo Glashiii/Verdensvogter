@@ -21,6 +21,12 @@ internal class MapRepository(
 
     fun listMaps(): List<MapEntity> = dao.listMaps(WORLD_ID)
 
+    fun listMarkers(mapId: String): List<MapMarker> = dao.listMarkers(mapId)
+
+    fun saveMarker(marker: MapMarker) = dao.saveMarker(marker)
+
+    fun deleteMarker(marker: MapMarker) = dao.deleteMarker(marker)
+
     fun selectedMapId(): String? = dao.selectedMapId(WORLD_ID)
 
     fun selectMap(mapId: String) {
