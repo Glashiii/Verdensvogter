@@ -1,6 +1,7 @@
 package ru.glashiii.Verdensvogter
 
 import android.os.Bundle
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -17,6 +18,8 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
 import ru.glashiii.Verdensvogter.databinding.ActivityMarkdownBinding
 import ru.glashiii.Verdensvogter.databinding.DialogLinkedMarkerBinding
+import ru.glashiii.Verdensvogter.databinding.DialogRenameMapBinding
+import ru.glashiii.Verdensvogter.maps.MapEntity
 import ru.glashiii.Verdensvogter.maps.MapMarker
 import ru.glashiii.Verdensvogter.maps.MapPosition
 import ru.glashiii.Verdensvogter.maps.MarkerEditorDialog
@@ -119,14 +122,77 @@ class MainActivity : AppCompatActivity() {
         val selected = state.maps.indexOfFirst { it.id == state.selectedMapId }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.map_list)
-            .setSingleChoiceItems(state.maps.map { it.title }.toTypedArray(), selected) { dialog, index ->
+            .setSingleChoiceItems(mapListLabels(state.maps), selected) { dialog, index ->
                 dialog.dismiss()
                 val mapId = state.maps[index].id
                 if (mapId != state.selectedMapId || state.preview == null) {
                     mapsViewModel.selectMap(mapId)
                 }
             }
+            .setNeutralButton(R.string.map_manage) { _, _ -> showMapManagement() }
             .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun mapListLabels(maps: List<MapEntity>): Array<String> {
+        val counts = maps.groupingBy { it.title }.eachCount()
+        val numbered = mutableMapOf<String, Int>()
+        return maps.map { map ->
+            if (counts.getValue(map.title) == 1) {
+                map.title
+            } else {
+                val index = numbered.getOrDefault(map.title, 0) + 1
+                numbered[map.title] = index
+                getString(R.string.map_duplicate_title, map.title, index)
+            }
+        }.toTypedArray()
+    }
+
+    private fun showMapManagement() {
+        val maps = mapsViewModel.state.value.maps
+        if (maps.isEmpty()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.map_manage)
+            .setItems(mapListLabels(maps)) { _, index ->
+                val map = maps[index]
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(map.title)
+                    .setItems(arrayOf(getString(R.string.map_rename), getString(R.string.marker_delete))) { _, action ->
+                        if (action == 0) showMapRename(map) else confirmMapDeletion(map)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showMapRename(map: MapEntity) {
+        val form = DialogRenameMapBinding.inflate(layoutInflater)
+        form.mapName.setText(map.title)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.map_rename)
+            .setView(form.root)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.marker_save, null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val title = form.mapName.text.toString().trim()
+            if (title.isBlank()) {
+                form.mapNameLayout.error = getString(R.string.map_name_required)
+            } else {
+                mapsViewModel.renameMap(map.id, title)
+                dialog.dismiss()
+            }
+        }
+    }
+
+    private fun confirmMapDeletion(map: MapEntity) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.map_delete)
+            .setMessage(getString(R.string.map_delete_confirm, map.title))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.marker_delete) { _, _ -> mapsViewModel.deleteMap(map.id) }
             .show()
     }
 
@@ -211,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         binding.loadMapButton.setText(if (state.ready) R.string.add_map else R.string.retry_maps)
         binding.mapProgress.isVisible = state.busy
         binding.mapImage.isEnabled = !state.busy
-        binding.mapImage.showMap(state.selectedMapId, state.preview, state.markers)
+        binding.mapImage.showMap(state.selectedMapId, state.preview, state.markers, state.customIcons)
         binding.mapImage.isVisible = state.preview != null
         binding.mapTools.isVisible = state.preview != null
         binding.markerListButton.isEnabled = !state.busy

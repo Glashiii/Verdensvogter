@@ -31,9 +31,11 @@ class MapRepositoryTest {
         try {
             val source = File(testFiles, "source.png")
             val bitmap = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888)
+            bitmap.setPixel(1, 1, 0xff335500.toInt())
             source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
             val repository = MapRepository(context, database)
+            val icon = repository.importCustomIcon(Uri.fromFile(source))
             val firstId = repository.importMap(Uri.fromFile(source)).map.id
             val secondId = repository.importMap(Uri.fromFile(source)).map.id
             repository.selectMap(firstId)
@@ -46,13 +48,18 @@ class MapRepositoryTest {
                 description = "",
             )
             val otherMarker = marker.copy(id = UUID.randomUUID().toString(), mapId = secondId)
+            val colors = (0..8).map { 0xff335500.toInt() + it }
             val editedMarker = marker.copy(
                 title = "Old Harbor",
                 description = "A port in the north.",
                 linkedMapId = secondId,
+                shape = MarkerShape.DIAMOND,
+                color = colors.first(),
+                customIconId = icon.id,
             )
             repository.saveMarker(marker)
             repository.saveMarker(otherMarker)
+            colors.forEach { repository.saveMarker(editedMarker.copy(color = it)) }
             repository.saveMarker(editedMarker)
 
             val invalidImage = File(testFiles, "invalid.png").apply { writeText("invalid image") }
@@ -72,12 +79,25 @@ class MapRepositoryTest {
             assertEquals(20, restored.height)
             assertEquals(40, reopened.loadPreview(secondId).width)
             assertEquals(listOf(editedMarker), reopened.listMarkers(firstId))
+            val restoredIcon = reopened.listCustomIcons().single()
+            assertEquals(icon.id, restoredIcon.id)
+            assertEquals(0, restoredIcon.bitmap.getPixel(0, 0))
+            assertEquals(0xff335500.toInt(), restoredIcon.bitmap.getPixel(1, 1))
+            assertEquals(listOf(colors.first()) + colors.drop(2).reversed(), reopened.recentMarkerColors())
             assertEquals(listOf(otherMarker), reopened.listMarkers(secondId))
-            reopened.deleteMarker(otherMarker)
+            reopened.renameMap(secondId, "Renamed city")
+            assertEquals("Renamed city", reopened.listMaps().first { it.id == secondId }.title)
+            assertEquals(secondId, reopened.listMarkers(firstId).single().linkedMapId)
+            reopened.selectMap(secondId)
+            val remaining = reopened.deleteMap(secondId)
+            assertEquals(listOf(firstId), remaining.maps.map { it.id })
+            assertEquals(firstId, remaining.selectedId)
             assertEquals(emptyList<MapMarker>(), reopened.listMarkers(secondId))
-            assertEquals(listOf(editedMarker), reopened.listMarkers(firstId))
-            reopened.saveMarker(editedMarker.copy(linkedMapId = null))
-            assertEquals(listOf(editedMarker.copy(linkedMapId = null)), reopened.listMarkers(firstId))
+            assertEquals(listOf(editedMarker.copy(linkedMapId = null)), remaining.markers)
+            assertEquals(listOf(firstId), File(testFiles, "maps").list()?.toList())
+            assertEquals(null, reopened.deleteMap(firstId).selectedId)
+            assertEquals(null, reopened.selectedMapId())
+            assertEquals(0, File(testFiles, "maps").listFiles()?.size)
         } finally {
             database.close()
             app.deleteDatabase(databaseName)

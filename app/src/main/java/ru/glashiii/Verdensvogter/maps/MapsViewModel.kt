@@ -23,6 +23,8 @@ internal data class MapsState(
     val selectedMapId: String? = null,
     val preview: Bitmap? = null,
     val markers: List<MapMarker> = emptyList(),
+    val recentMarkerColors: List<Int> = emptyList(),
+    val customIcons: Map<String, CustomMarkerIcon> = emptyMap(),
     val ready: Boolean = false,
     val busy: Boolean = false,
     @get:StringRes val error: Int? = null,
@@ -49,6 +51,8 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             selectedMapId = selected?.id,
             preview = selected?.let { previewOrNull(it.id) },
             markers = selected?.let { repository.listMarkers(it.id) }.orEmpty(),
+            recentMarkerColors = repository.recentMarkerColors(),
+            customIcons = repository.listCustomIcons().associateBy { it.id },
             ready = true,
         )
     }
@@ -73,21 +77,58 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         )
     }
 
+    fun renameMap(id: String, title: String) {
+        val name = title.trim()
+        if (name.isBlank() || state.value.maps.none { it.id == id }) return
+        updateMaps(R.string.map_rename_error) { current ->
+            repository.renameMap(id, name)
+            current.copy(maps = current.maps.map { if (it.id == id) it.copy(title = name) else it })
+        }
+    }
+
+    fun deleteMap(id: String) {
+        if (state.value.maps.none { it.id == id }) return
+        updateMaps(R.string.map_delete_error) { current ->
+            val remaining = repository.deleteMap(id)
+            current.copy(
+                maps = remaining.maps,
+                selectedMapId = remaining.selectedId,
+                preview = if (remaining.selectedId == current.selectedMapId) {
+                    current.preview
+                } else {
+                    remaining.selectedId?.let(::previewOrNull)
+                },
+                markers = remaining.markers,
+            )
+        }
+    }
+
+    fun importCustomIcon(uri: Uri): Deferred<String?> = viewModelScope.async {
+        var id: String? = null
+        val saved = runOperation(error = null) { current ->
+            val icon = repository.importCustomIcon(uri)
+            id = icon.id
+            current.copy(customIcons = mapOf(icon.id to icon) + current.customIcons)
+        }
+        if (saved) id else null
+    }
+
     fun saveMarker(marker: MapMarker): Deferred<Boolean> = viewModelScope.async {
         val stateBeforeSave = state.value
         if (stateBeforeSave.selectedMapId != marker.mapId || marker.title.isBlank()) return@async false
+        if (marker.customIconId != null && marker.customIconId !in stateBeforeSave.customIcons) return@async false
         val targetId = marker.linkedMapId
         if (targetId != null && (targetId == marker.mapId || stateBeforeSave.maps.none { it.id == targetId })) {
             return@async false
         }
         runOperation(error = null) { current ->
-            repository.saveMarker(marker)
+            val recentColors = repository.saveMarker(marker)
             val markers = if (current.markers.any { it.id == marker.id }) {
                 current.markers.map { if (it.id == marker.id) marker else it }
             } else {
                 current.markers + marker
             }
-            current.copy(markers = markers)
+            current.copy(markers = markers, recentMarkerColors = recentColors)
         }
     }
 

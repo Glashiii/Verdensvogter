@@ -7,10 +7,13 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import androidx.core.graphics.scale
 import ru.glashiii.Verdensvogter.R
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.Callable
 
 internal class MapRepository(
     private val context: Context,
@@ -21,11 +24,70 @@ internal class MapRepository(
 
     fun listMaps(): List<MapEntity> = dao.listMaps(WORLD_ID)
 
+    fun renameMap(id: String, title: String) = dao.renameMap(WORLD_ID, id, title)
+
+    fun deleteMap(id: String): MapsAfterDeletion {
+        val result = database.runInTransaction(Callable {
+            dao.deleteMap(WORLD_ID, id)
+            val maps = listMaps()
+            val selected = selectedMapId().takeIf { previous -> maps.any { it.id == previous } }
+                ?: maps.firstOrNull()?.id
+            dao.selectMap(WORLD_ID, selected)
+            MapsAfterDeletion(maps, selected, selected?.let(::listMarkers).orEmpty())
+        })
+        imageFile(id).delete()
+        return result
+    }
+
     fun listMarkers(mapId: String): List<MapMarker> = dao.listMarkers(mapId)
 
-    fun saveMarker(marker: MapMarker) = dao.saveMarker(marker)
+    fun recentMarkerColors(): List<Int> = dao.recentMarkerColors()
+
+    fun saveMarker(marker: MapMarker): List<Int> = database.runInTransaction(Callable {
+        dao.saveMarker(marker)
+        marker.color?.let { color ->
+            dao.recordMarkerColor(RecentMarkerColor(color))
+            dao.trimRecentMarkerColors(RECENT_COLOR_LIMIT)
+        }
+        recentMarkerColors()
+    })
 
     fun deleteMarker(marker: MapMarker) = dao.deleteMarker(marker)
+
+    fun listCustomIcons(): List<CustomMarkerIcon> = dao.listCustomIcons().mapNotNull { icon ->
+        BitmapFactory.decodeByteArray(icon.png, 0, icon.png.size)?.let {
+            CustomMarkerIcon(icon.id, icon.title, it)
+        }
+    }
+
+    fun importCustomIcon(uri: Uri): CustomMarkerIcon {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        fun decode() = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        decode()
+        val width = options.outWidth
+        val height = options.outHeight
+        if (width <= 0 || height <= 0) throw IOException("Could not read the marker image")
+        val longest = maxOf(width, height)
+        options.inSampleSize = 1
+        while (longest / options.inSampleSize > ICON_MAX_SIDE * 2) options.inSampleSize *= 2
+        options.inJustDecodeBounds = false
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888
+        val decoded = decode() ?: throw IOException("Could not decode the marker image")
+        val scale = ICON_MAX_SIDE.toDouble() / maxOf(decoded.width, decoded.height)
+        val bitmap = if (scale < 1) {
+            decoded.scale(
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+            )
+        } else {
+            decoded
+        }
+        val data = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, data)) throw IOException("Could not save the marker image")
+        val icon = CustomMarkerIcon(UUID.randomUUID().toString(), imageTitle(uri, R.string.marker_untitled_icon), bitmap)
+        dao.insertCustomIcon(CustomMarkerIconEntity(icon.id, icon.title, data.toByteArray()))
+        return icon
+    }
 
     fun selectedMapId(): String? = dao.selectedMapId(WORLD_ID)
 
@@ -37,7 +99,7 @@ internal class MapRepository(
         val map = MapEntity(
             id = UUID.randomUUID().toString(),
             worldId = WORLD_ID,
-            title = mapTitle(uri),
+            title = imageTitle(uri, R.string.untitled_map),
             importedAt = System.currentTimeMillis(),
         )
         if (!images.mkdirs() && !images.isDirectory) {
@@ -97,20 +159,24 @@ internal class MapRepository(
 
     private fun imageFile(mapId: String): File = File(images, mapId)
 
-    private fun mapTitle(uri: Uri): String {
+    private fun imageTitle(uri: Uri, fallback: Int): String {
         val displayName = context.contentResolver.query(
             uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
         )?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
         val title = displayName?.substringBeforeLast('.')?.trim().orEmpty()
-        return title.ifBlank { context.getString(R.string.untitled_map) }
+        return title.ifBlank { context.getString(fallback) }
     }
 
     data class ImportedMap(val map: MapEntity, val preview: Bitmap)
 
+    data class MapsAfterDeletion(val maps: List<MapEntity>, val selectedId: String?, val markers: List<MapMarker>)
+
     private companion object {
         const val WORLD_ID = "local-world"
         const val PREVIEW_MAX_SIDE = 2048
+        const val RECENT_COLOR_LIMIT = 8
+        const val ICON_MAX_SIDE = 128
     }
 }

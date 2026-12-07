@@ -1,5 +1,6 @@
 package ru.glashiii.Verdensvogter.maps
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -27,8 +28,14 @@ internal data class MapPosition(val x: Double, val y: Double) {
             childColumns = ["linkedMapId"],
             onDelete = ForeignKey.SET_NULL,
         ),
+        ForeignKey(
+            entity = CustomMarkerIconEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["customIconId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
-    indices = [Index("mapId"), Index("linkedMapId")],
+    indices = [Index("mapId"), Index("linkedMapId"), Index("customIconId")],
 )
 internal data class MapMarker(
     @PrimaryKey val id: String,
@@ -37,4 +44,7 @@ internal data class MapMarker(
     val title: String,
     val description: String,
     val linkedMapId: String? = null,
+    @ColumnInfo(defaultValue = "'CIRCLE'") val shape: MarkerShape = MarkerShape.CIRCLE,
+    val color: Int? = null,
+    val customIconId: String? = null,
 )

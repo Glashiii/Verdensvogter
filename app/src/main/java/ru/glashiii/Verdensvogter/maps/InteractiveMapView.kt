@@ -15,25 +15,20 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
-import com.google.android.material.color.MaterialColors
 import ru.glashiii.Verdensvogter.R
-import androidx.appcompat.R as AppCompatR
-import com.google.android.material.R as MaterialR
 
 internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(context, attrs) {
     private val viewport = MapViewport()
     private val imageBounds = RectF()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val density = resources.displayMetrics.density
-    private val pinRadius = 11 * density
-    private val hitRadius = 24 * density
-    private val pinColor = MaterialColors.getColor(this, AppCompatR.attr.colorPrimary)
-    private val pinOutline = MaterialColors.getColor(this, MaterialR.attr.colorSurface)
+    private val markerPainter = MarkerPainter(this)
+    private val pinRadius = markerPainter.radius
+    private val hitRadius = 24 * resources.displayMetrics.density
 
     private var mapId: String? = null
     private var bitmap: Bitmap? = null
     private var markers: List<MapMarker> = emptyList()
+    private var customIcons: Map<String, CustomMarkerIcon> = emptyMap()
     private var restoredCamera: Bundle? = null
     private var usedMultiplePointers = false
 
@@ -114,12 +109,18 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
         }
     }
 
-    fun showMap(id: String?, image: Bitmap?, markers: List<MapMarker>) {
+    fun showMap(
+        id: String?,
+        image: Bitmap?,
+        markers: List<MapMarker>,
+        customIcons: Map<String, CustomMarkerIcon> = emptyMap(),
+    ) {
         val changedMap = mapId != id
         val changedImage = bitmap !== image
         mapId = id
         bitmap = image
         this.markers = markers
+        this.customIcons = customIcons
         if (changedMap) viewport.reset()
         if (changedMap || changedImage) {
             updateViewport()
@@ -165,12 +166,7 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
             val x = viewport.screenX(marker.position)
             val y = viewport.screenY(marker.position)
             if (!pinIsVisible(x, y)) continue
-            pinPaint.color = pinOutline
-            canvas.drawCircle(x, y, pinRadius, pinPaint)
-            pinPaint.color = pinColor
-            canvas.drawCircle(x, y, pinRadius - 2 * density, pinPaint)
-            pinPaint.color = pinOutline
-            canvas.drawCircle(x, y, 3 * density, pinPaint)
+            markerPainter.draw(canvas, x, y, marker.shape, marker.color, customIcons[marker.customIconId]?.bitmap)
         }
     }
 
