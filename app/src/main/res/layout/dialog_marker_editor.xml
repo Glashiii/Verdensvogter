@@ -14,7 +14,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/markerTitleLayout"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            style="@style/Widget.Verdensvogter.Input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/marker_title">
@@ -29,7 +29,7 @@
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            style="@style/Widget.Verdensvogter.Input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
@@ -69,8 +69,9 @@
 
             <ru.glashiii.Verdensvogter.maps.MarkerPreviewView
                 android:id="@+id/markerStylePreview"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_accent_tile"
                 android:importantForAccessibility="no" />
 
             <com.google.android.material.button.MaterialButton
@@ -84,7 +85,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/markerColorLayout"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            style="@style/Widget.Verdensvogter.Input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
@@ -102,7 +103,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/markerGradientPicker"
-            style="?attr/materialButtonOutlinedStyle"
+            style="@style/Widget.Verdensvogter.Button.Tonal"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/marker_color_picker" />
@@ -122,13 +123,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/marker_no_map_link" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/markerArticleLink"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/marker_no_article_link" />
 
         <TextView
             android:id="@+id/markerSaveError"

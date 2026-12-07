@@ -5,7 +5,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,7 +31,6 @@ import androidx.appcompat.R as AppCompatR
 
 internal class MarkerEditorDialog : DialogFragment() {
     private var linkedMapId: String? = null
-    private var linkedArticleId: String? = null
     private var groupId: String? = null
     private var shape = MarkerShape.CIRCLE
     private val customIconId = MutableStateFlow<String?>(null)
@@ -46,7 +44,6 @@ internal class MarkerEditorDialog : DialogFragment() {
         super.onCreate(savedInstanceState)
         val state = savedInstanceState ?: requireArguments()
         linkedMapId = state.getString(LINKED_MAP_ID)
-        linkedArticleId = state.getString(LINKED_ARTICLE_ID)
         groupId = state.getString(GROUP_ID)
         shape = state.getString(SHAPE)?.let(MarkerShape::valueOf) ?: MarkerShape.CIRCLE
         customIconId.value = state.getString(CUSTOM_ICON_ID)
@@ -55,7 +52,6 @@ internal class MarkerEditorDialog : DialogFragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(LINKED_MAP_ID, linkedMapId)
-        outState.putString(LINKED_ARTICLE_ID, linkedArticleId)
         outState.putString(GROUP_ID, groupId)
         outState.putString(SHAPE, shape.name)
         outState.putString(CUSTOM_ICON_ID, customIconId.value)
@@ -74,6 +70,7 @@ internal class MarkerEditorDialog : DialogFragment() {
             position = MapPosition(arguments.getDouble(X), arguments.getDouble(Y)),
             title = arguments.getString(TITLE).orEmpty(),
             description = arguments.getString(DESCRIPTION).orEmpty(),
+            linkedArticleId = arguments.getString(LINKED_ARTICLE_ID),
         )
         val binding = DialogMarkerEditorBinding.inflate(layoutInflater)
         binding.markerTitle.setText(original.title)
@@ -110,7 +107,7 @@ internal class MarkerEditorDialog : DialogFragment() {
                     picker.dismiss()
                 }
                 .setNeutralButton(R.string.marker_import_icon) { _, _ -> selectIcon.launch(arrayOf("image/*")) }
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(R.string.action_cancel, null)
                 .show()
         }
         binding.markerGradientPicker.setOnClickListener {
@@ -133,12 +130,8 @@ internal class MarkerEditorDialog : DialogFragment() {
             val target = state.maps.find { it.id == linkedMapId && it.id != original.mapId }
             binding.markerMapLink.text = target?.let { getString(R.string.marker_linked_map, it.title) }
                 ?: getString(R.string.marker_no_map_link)
-            val article = state.articles.find { it.id == linkedArticleId }
-            binding.markerArticleLink.text = article?.let { getString(R.string.marker_linked_article, it.title) }
-                ?: getString(R.string.marker_no_article_link)
             val editable = !state.busy && submission.pending == null && submission.iconImport.value == null
             binding.markerMapLink.isEnabled = editable && state.maps.any { it.id != original.mapId }
-            binding.markerArticleLink.isEnabled = editable && state.articles.isNotEmpty()
             binding.markerInsertLink.isEnabled = editable
             binding.markerGroup.isEnabled = editable && groups.isNotEmpty()
             binding.markerShape.isEnabled = editable
@@ -166,21 +159,7 @@ internal class MarkerEditorDialog : DialogFragment() {
                     updateEditorOptions(maps.state.value)
                     picker.dismiss()
                 }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
-        binding.markerArticleLink.setOnClickListener {
-            val articles = maps.state.value.articles
-            val labels = listOf(getString(R.string.marker_no_article_link)) + articles.map { it.title }
-            val selected = articles.indexOfFirst { it.id == linkedArticleId } + 1
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.marker_choose_article)
-                .setSingleChoiceItems(labels.toTypedArray(), selected) { picker, index ->
-                    linkedArticleId = articles.getOrNull(index - 1)?.id
-                    updateEditorOptions(maps.state.value)
-                    picker.dismiss()
-                }
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(R.string.action_cancel, null)
                 .show()
         }
         updateEditorOptions(maps.state.value)
@@ -212,11 +191,11 @@ internal class MarkerEditorDialog : DialogFragment() {
             .setTitle(dialogTitle)
             .setView(binding.root)
             .setPositiveButton(R.string.marker_save, null)
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.action_cancel, null)
             .create()
 
         dialog.setOnShowListener {
-            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            dialog.fitEditorWindow(canCancel = { isCancelable })
             val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
 
@@ -272,7 +251,6 @@ internal class MarkerEditorDialog : DialogFragment() {
                     shape = shape,
                     color = color,
                     customIconId = customIconId.value,
-                    linkedArticleId = linkedArticleId,
                     groupId = groupId,
                 )
                 val pending = maps.saveMarker(marker)
@@ -305,7 +283,7 @@ internal class MarkerEditorDialog : DialogFragment() {
         builder
             .setTitle(R.string.marker_recent_colors)
             .setAdapter(adapter) { _, index -> onSelect(colors[index]) }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.action_cancel, null)
             .show()
     }
 

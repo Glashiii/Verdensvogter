@@ -1,8 +1,26 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+<resources>
     <style name="Base.Theme.Verdensvogter" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your light theme here. -->
-        <!-- <item name="colorPrimary">@color/my_light_primary</item> -->
+        <item name="android:windowBackground">@color/vv_background</item>
+        <item name="android:colorBackground">@color/vv_background</item>
+        <item name="colorOnBackground">@color/vv_text</item>
+        <item name="colorPrimary">@color/vv_primary</item>
+        <item name="colorOnPrimary">@color/vv_on_primary</item>
+        <item name="colorPrimaryContainer">@color/vv_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/vv_on_primary_container</item>
+        <item name="colorSecondaryContainer">@color/vv_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/vv_on_primary_container</item>
+        <item name="colorSurface">@color/vv_surface</item>
+        <item name="colorSurfaceContainerLow">@color/vv_surface_low</item>
+        <item name="colorSurfaceContainer">@color/vv_surface_mid</item>
+        <item name="colorSurfaceContainerHigh">@color/vv_surface_high</item>
+        <item name="colorOnSurface">@color/vv_text</item>
+        <item name="colorOnSurfaceVariant">@color/vv_muted</item>
+        <item name="colorOutline">@color/vv_outline</item>
+        <item name="colorOutlineVariant">@color/vv_outline_soft</item>
+        <item name="android:textColorLink">@color/vv_primary</item>
+        <item name="materialButtonStyle">@style/Widget.Verdensvogter.Button.Main</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.Verdensvogter.Button.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Verdensvogter.Dialog</item>
     </style>
 
     <style name="Theme.Verdensvogter" parent="Base.Theme.Verdensvogter" />

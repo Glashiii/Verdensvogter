@@ -3,15 +3,11 @@ package ru.glashiii.Verdensvogter.maps
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.os.Bundle
 import android.os.Parcelable
 import android.util.AttributeSet
-import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
@@ -19,18 +15,13 @@ import ru.glashiii.Verdensvogter.R
 
 internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(context, attrs) {
     private val viewport = MapViewport()
-    private val imageBounds = RectF()
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val markerPainter = MarkerPainter(this)
-    private val pinRadius = markerPainter.radius
-    private val hitRadius = 24 * resources.displayMetrics.density
+    private val renderer = MapRenderer(this, viewport)
 
     private var mapId: String? = null
     private var bitmap: Bitmap? = null
     private var markers: List<MapMarker> = emptyList()
     private var customIcons: Map<String, CustomMarkerIcon> = emptyMap()
     private var restoredCamera: Bundle? = null
-    private var usedMultiplePointers = false
 
     var onMarkerTapped: ((MapMarker) -> Unit)? = null
     var onAddMarker: ((MapPosition) -> Unit)? = null
@@ -39,63 +30,14 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
     val canZoomIn: Boolean get() = viewport.zoom < MapViewport.MAX_ZOOM
     val canZoomOut: Boolean get() = viewport.zoom > MapViewport.MIN_ZOOM
 
-    private val scaleDetector = ScaleGestureDetector(
+    private val gestures = MapGestureHandler(
         context,
-        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            private var lastX = 0f
-            private var lastY = 0f
-
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-                lastX = detector.focusX
-                lastY = detector.focusY
-                return true
-            }
-
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val x = detector.focusX
-                val y = detector.focusY
-                viewport.scaleBy(detector.scaleFactor, lastX, lastY, x, y)
-                lastX = x
-                lastY = y
-                redrawZoom()
-                return true
-            }
-        },
-    ).apply {
-        isQuickScaleEnabled = false
-        isStylusScaleEnabled = false
-    }
-
-    private val gestureDetector = GestureDetector(
-        context,
-        object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(event: MotionEvent): Boolean = true
-
-            override fun onScroll(
-                start: MotionEvent?,
-                event: MotionEvent,
-                distanceX: Float,
-                distanceY: Float,
-            ): Boolean {
-                if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
-                    viewport.panBy(-distanceX, -distanceY)
-                    invalidate()
-                }
-                return true
-            }
-
-            override fun onSingleTapUp(event: MotionEvent): Boolean = !usedMultiplePointers
-
-            override fun onLongPress(event: MotionEvent) {
-                if (usedMultiplePointers || !isEnabled) return
-                val position = viewport.positionAt(event.x, event.y) ?: return
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onAddMarker?.invoke(position)
-            }
-        },
-    ).apply {
-        setOnDoubleTapListener(null)
-    }
+        viewport,
+        onPan = ::invalidate,
+        onZoom = ::redrawZoom,
+        onTap = ::handleTap,
+        onLongPress = ::handleLongPress,
+    )
 
     init {
         ViewCompat.addAccessibilityAction(this, context.getString(R.string.marker_add_at_center)) { _, _ ->
@@ -152,41 +94,15 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
         super.onDraw(canvas)
         val image = bitmap ?: return
         if (!viewport.hasImage) return
-        val left = viewport.left
-        val top = viewport.top
-        imageBounds.set(
-            left.toFloat(),
-            top.toFloat(),
-            (left + viewport.imageWidth).toFloat(),
-            (top + viewport.imageHeight).toFloat(),
-        )
-        canvas.drawBitmap(image, null, imageBounds, bitmapPaint)
-
-        for (marker in markers) {
-            val x = viewport.screenX(marker.position)
-            val y = viewport.screenY(marker.position)
-            if (!pinIsVisible(x, y)) continue
-            markerPainter.draw(canvas, x, y, marker.shape, marker.color, customIcons[marker.customIconId]?.bitmap)
-        }
+        renderer.draw(canvas, image, markers, customIcons)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || !viewport.hasImage) return false
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                usedMultiplePointers = false
-                parent?.requestDisallowInterceptTouchEvent(true)
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> usedMultiplePointers = true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)
         }
-        scaleDetector.onTouchEvent(event)
-        val handled = gestureDetector.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP && handled) {
-            findMarker(event.x, event.y)?.let { marker ->
-                performClick()
-                onMarkerTapped?.invoke(marker)
-            }
-        }
+        gestures.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             parent?.requestDisallowInterceptTouchEvent(false)
         }
@@ -221,25 +137,17 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
         updateViewport()
     }
 
-    private fun pinIsVisible(x: Float, y: Float): Boolean =
-        x > -pinRadius && y > -pinRadius && x < width + pinRadius && y < height + pinRadius
+    private fun handleTap(x: Float, y: Float) {
+        val marker = renderer.findMarker(markers, x, y) ?: return
+        performClick()
+        onMarkerTapped?.invoke(marker)
+    }
 
-    private fun findMarker(x: Float, y: Float): MapMarker? {
-        var closest: MapMarker? = null
-        var bestDistance = hitRadius * hitRadius
-        for (marker in markers) {
-            val markerX = viewport.screenX(marker.position)
-            val markerY = viewport.screenY(marker.position)
-            if (!pinIsVisible(markerX, markerY)) continue
-            val dx = x - markerX
-            val dy = y - markerY
-            val distance = dx * dx + dy * dy
-            if (distance <= bestDistance) {
-                closest = marker
-                bestDistance = distance
-            }
-        }
-        return closest
+    private fun handleLongPress(x: Float, y: Float) {
+        if (!isEnabled) return
+        val position = viewport.positionAt(x, y) ?: return
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onAddMarker?.invoke(position)
     }
 
     private fun zoomBy(factor: Float) {

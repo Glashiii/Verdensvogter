@@ -5,7 +5,6 @@ import android.graphics.Typeface
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.BaseAdapter
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
@@ -46,12 +45,13 @@ internal class ContentTreeAdapter(
         }
         val context = parent.context
         val row = getItem(position)
-        val indent = ((row.depth.coerceAtMost(7) * 12 + 4) * context.resources.displayMetrics.density).toInt()
+        val indent = ((row.depth.coerceAtMost(5) * 12 + 4) * context.resources.displayMetrics.density).toInt()
         view.root.updatePaddingRelative(start = indent)
         view.treeVisible.setOnCheckedChangeListener(null)
         when (row) {
             is ContentRow.Group -> {
                 val group = row.group
+                view.treeKind.setImageResource(R.drawable.ic_folder_24)
                 view.treeLabel.text = group.title
                 view.treeLabel.setTypeface(null, Typeface.BOLD)
                 view.treeLabel.setOnClickListener(when {
@@ -60,9 +60,7 @@ internal class ContentTreeAdapter(
                     else -> null
                 })
                 view.treeExpand.isInvisible = !row.hasChildren
-                view.treeExpand.text = context.getString(
-                    if (row.expanded) R.string.group_expanded_symbol else R.string.group_collapsed_symbol,
-                )
+                view.treeExpand.rotation = if (row.expanded) 90f else 0f
                 view.treeExpand.contentDescription = context.getString(
                     if (row.expanded) R.string.group_collapse else R.string.group_expand, group.title,
                 )
@@ -82,6 +80,7 @@ internal class ContentTreeAdapter(
                 view.treeChoice.setOnClickListener { onChooseGroup?.invoke(group.id) }
             }
             is ContentRow.Article -> {
+                view.treeKind.setImageResource(R.drawable.ic_article_24)
                 view.treeLabel.text = row.article.title
                 view.treeLabel.setTypeface(null, Typeface.NORMAL)
                 view.treeLabel.setOnClickListener { onOpenArticle(row.article.id) }
@@ -112,7 +111,7 @@ internal fun chooseContentGroup(
     val dialog = builder
         .setTitle(if (glossary) R.string.folder_choose else R.string.group_choose)
         .setView(form.root)
-        .setNegativeButton(android.R.string.cancel, null)
+        .setNegativeButton(R.string.action_cancel, null)
         .create()
     fun pick(id: String?) {
         onSelect(id)
@@ -151,9 +150,7 @@ internal fun chooseContentGroup(
     form.root.requestFocus()
     render()
     dialog.setOnShowListener {
-        dialog.window?.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
-        )
+        dialog.fitEditorWindow(hideKeyboardOnOpen = true)
     }
     dialog.show()
 }

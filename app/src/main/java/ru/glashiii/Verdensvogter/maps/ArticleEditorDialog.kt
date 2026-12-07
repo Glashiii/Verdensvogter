@@ -2,7 +2,6 @@ package ru.glashiii.Verdensvogter.maps
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
@@ -68,11 +67,11 @@ internal class ArticleEditorDialog : DialogFragment() {
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(if (title == null) R.string.glossary_add_article else R.string.glossary_edit_article)
             .setView(form.root)
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.marker_save, null)
             .create()
         dialog.setOnShowListener {
-            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            dialog.fitEditorWindow(canCancel = { isCancelable })
             val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
 

@@ -8,6 +8,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,13 +18,37 @@ import ru.glashiii.Verdensvogter.R
 @RunWith(AndroidJUnit4::class)
 class InteractiveMapViewTest {
     @Test
+    fun tappingOverlappingMarkersSelectsTheTopmostMarkerAfterZooming() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val map = newMapView()
+            val bottom = MapMarker("bottom", "map", MapPosition(0.65, 0.5), "Bottom", "")
+            val top = bottom.copy(id = "top", title = "Top")
+            map.showMap("map", Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888), listOf(bottom, top))
+            map.zoomIn()
+            map.centerOn(top.position)
+            var tapped: MapMarker? = null
+            map.onMarkerTapped = { tapped = it }
+
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(time, time, action, 540f, 540f, 0)
+                try {
+                    map.onTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+            }
+
+            assertEquals(top, tapped)
+        }
+    }
+
+    @Test
     fun pinchChangesZoomWithoutStartingAMarkerEdit() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
-            val context = ContextThemeWrapper(instrumentation.targetContext, R.style.Theme_Verdensvogter)
-            val map = LayoutInflater.from(context).inflate(R.layout.activity_markdown, null)
-                .findViewById<InteractiveMapView>(R.id.mapImage)
-            map.layout(0, 0, 1080, 1080)
+            val map = newMapView()
             map.showMap("map", Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888), emptyList())
             var addingMarker = false
             map.onAddMarker = { addingMarker = true }
@@ -70,5 +95,12 @@ class InteractiveMapViewTest {
             assertTrue(map.canZoomOut)
             assertFalse(addingMarker)
         }
+    }
+
+    private fun newMapView(): InteractiveMapView {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = ContextThemeWrapper(target, R.style.Theme_Verdensvogter)
+        return LayoutInflater.from(context).inflate(R.layout.activity_markdown, null)
+            .findViewById<InteractiveMapView>(R.id.mapImage).apply { layout(0, 0, 1080, 1080) }
     }
 }

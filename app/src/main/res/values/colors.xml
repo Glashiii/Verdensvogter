@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <color name="vv_primary">#6250A4</color>
+    <color name="vv_on_primary">#FFFFFF</color>
+    <color name="vv_primary_container">#EAE2FF</color>
+    <color name="vv_on_primary_container">#302065</color>
+    <color name="vv_background">#FAF8FD</color>
+    <color name="vv_surface">#FFFCFF</color>
+    <color name="vv_surface_low">#F5F1FA</color>
+    <color name="vv_surface_mid">#F0EBF6</color>
+    <color name="vv_surface_high">#EBE5F2</color>
+    <color name="vv_text">#211C2A</color>
+    <color name="vv_muted">#625B6C</color>
+    <color name="vv_outline">#81768E</color>
+    <color name="vv_outline_soft">#DED5E8</color>
 </resources>

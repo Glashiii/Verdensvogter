@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vv_primary">#D0BFFF</color>
+    <color name="vv_on_primary">#34236B</color>
+    <color name="vv_primary_container">#4B387D</color>
+    <color name="vv_on_primary_container">#ECE3FF</color>
+    <color name="vv_background">#17141F</color>
+    <color name="vv_surface">#201B2A</color>
+    <color name="vv_surface_low">#241F30</color>
+    <color name="vv_surface_mid">#2A2437</color>
+    <color name="vv_surface_high">#312A40</color>
+    <color name="vv_text">#F0EAF8</color>
+    <color name="vv_muted">#C5BACD</color>
+    <color name="vv_outline">#A69AB3</color>
+    <color name="vv_outline_soft">#484053</color>
+</resources>

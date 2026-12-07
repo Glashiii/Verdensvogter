@@ -1,4 +1,6 @@
 <resources>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_got_it">Понятно</string>
     <string name="app_name">Verdensvogter</string>
     <string name="open_menu">Открыть меню</string>
     <string name="item_knowledge">Знания</string>
@@ -74,8 +76,6 @@
     <string name="glossary_loading">Загрузка глоссария…</string>
     <string name="glossary_article_unavailable">Статья недоступна.</string>
     <string name="marker_choose_article">Связать со статьёй</string>
-    <string name="marker_no_article_link">Без ссылки на статью</string>
-    <string name="marker_linked_article">Статья — %1$s</string>
     <string name="marker_open_article">Читать «%1$s»</string>
     <string name="glossary_insert_link">Вставить ссылку в текст</string>
     <string name="glossary_back_to_article">К предыдущей статье</string>
@@ -95,9 +95,6 @@
     <string name="group_collapse">Свернуть «%1$s»</string>
     <string name="group_options">Действия для «%1$s»</string>
     <string name="group_visibility">Показывать группу «%1$s»</string>
-    <string name="group_expanded_symbol">▾</string>
-    <string name="group_collapsed_symbol">▸</string>
-    <string name="group_options_symbol">⋮</string>
     <string name="folder_add">Новая папка</string>
     <string name="folder_add_child">Новая подпапка</string>
     <string name="folder_choose">Папка статьи</string>
@@ -108,5 +105,5 @@
     <string name="folder_search_empty">Папки не найдены.</string>
     <string name="group_search">Поиск групп</string>
     <string name="group_search_empty">Группы не найдены.</string>
-    <string name="group_dropdown">Группы ▾</string>
+    <string name="group_dropdown">Группы</string>
 </resources>

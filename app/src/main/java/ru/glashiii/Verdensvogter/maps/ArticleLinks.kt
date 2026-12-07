@@ -82,7 +82,7 @@ internal fun EditText.insertArticleLink(articles: List<GlossaryArticle>) {
     val editor = this
     val builder = MaterialAlertDialogBuilder(context).setTitle(R.string.marker_choose_article)
     if (articles.isEmpty()) {
-        builder.setMessage(R.string.glossary_no_link_targets).setPositiveButton(android.R.string.ok, null).show()
+        builder.setMessage(R.string.glossary_no_link_targets).setPositiveButton(R.string.action_got_it, null).show()
         return
     }
     val start = selectionStart.takeIf { it >= 0 } ?: length()
@@ -92,5 +92,5 @@ internal fun EditText.insertArticleLink(articles: List<GlossaryArticle>) {
         val insertion = ArticleLinks.replaceSelection(text.toString(), start, end, article.id, article.title)
         text.replace(insertion.start, insertion.end, insertion.markup)
         editor.setSelection(insertion.start + insertion.markup.length)
-    }.setNegativeButton(android.R.string.cancel, null).show()
+    }.setNegativeButton(R.string.action_cancel, null).show()
 }

@@ -41,7 +41,7 @@ internal fun showMarkerColorPicker(context: Context, initialColor: Int, onSelect
     })
     builder.setTitle(R.string.marker_color_picker)
         .setView(binding.root)
-        .setNegativeButton(android.R.string.cancel, null)
+        .setNegativeButton(R.string.action_cancel, null)
         .setPositiveButton(R.string.marker_use_color) { _, _ -> onSelect(binding.markerColorGradient.color) }
         .show()
 }
