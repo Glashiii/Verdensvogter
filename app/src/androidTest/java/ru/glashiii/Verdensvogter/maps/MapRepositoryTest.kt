@@ -35,10 +35,20 @@ class MapRepositoryTest {
             source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
             val repository = MapRepository(context, database)
+            val articleId = UUID.randomUUID().toString()
+            val article = repository.saveArticle(articleId, "Harbor", "Ships arrive at dusk.\nThe gate closes at night.")
+            assertEquals(listOf(article), repository.listArticles())
+            assertEquals(emptyList<MapEntity>(), repository.listMaps())
             val icon = repository.importCustomIcon(Uri.fromFile(source))
             val firstId = repository.importMap(Uri.fromFile(source)).map.id
             val secondId = repository.importMap(Uri.fromFile(source)).map.id
             repository.selectMap(firstId)
+            val parent = repository.createGroup(firstId, null, "Ports")
+            val group = repository.createGroup(firstId, parent.id, "North")
+            repository.updateGroup(parent.copy(visible = false))
+            val folder = repository.createGroup(null, null, "Places")
+            val subfolder = repository.createGroup(null, folder.id, "Towns")
+            val filedArticle = repository.saveArticle(articleId, article.title, article.body, subfolder.id)
 
             val marker = MapMarker(
                 id = UUID.randomUUID().toString(),
@@ -56,6 +66,8 @@ class MapRepositoryTest {
                 shape = MarkerShape.DIAMOND,
                 color = colors.first(),
                 customIconId = icon.id,
+                linkedArticleId = articleId,
+                groupId = group.id,
             )
             repository.saveMarker(marker)
             repository.saveMarker(otherMarker)
@@ -79,6 +91,12 @@ class MapRepositoryTest {
             assertEquals(20, restored.height)
             assertEquals(40, reopened.loadPreview(secondId).width)
             assertEquals(listOf(editedMarker), reopened.listMarkers(firstId))
+            assertEquals(listOf(filedArticle), reopened.listArticles())
+            assertEquals(listOf(parent.copy(visible = false), group, folder, subfolder), reopened.listGroups())
+            assertEquals(emptyList<MapMarker>(), visibleMarkers(reopened.listMarkers(firstId), listOf(parent.copy(visible = false), group)))
+            val editedArticle = reopened.saveArticle(articleId, "Old Harbor", article.body, subfolder.id)
+            assertEquals(listOf(editedArticle), reopened.listArticles())
+            assertEquals(articleId, reopened.listMarkers(firstId).single().linkedArticleId)
             val restoredIcon = reopened.listCustomIcons().single()
             assertEquals(icon.id, restoredIcon.id)
             assertEquals(0, restoredIcon.bitmap.getPixel(0, 0))
@@ -98,6 +116,12 @@ class MapRepositoryTest {
             assertEquals(null, reopened.deleteMap(firstId).selectedId)
             assertEquals(null, reopened.selectedMapId())
             assertEquals(0, File(testFiles, "maps").listFiles()?.size)
+            assertEquals(listOf(editedArticle), reopened.listArticles())
+            assertEquals(listOf(folder, subfolder), reopened.listGroups())
+            reopened.deleteGroup(folder)
+            assertEquals(listOf(subfolder.copy(parentId = null)), reopened.listGroups())
+            reopened.deleteGroup(subfolder)
+            assertEquals(listOf(editedArticle.copy(folderId = null)), reopened.listArticles())
         } finally {
             database.close()
             app.deleteDatabase(databaseName)

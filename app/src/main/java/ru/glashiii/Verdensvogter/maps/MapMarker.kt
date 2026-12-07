@@ -34,8 +34,15 @@ internal data class MapPosition(val x: Double, val y: Double) {
             childColumns = ["customIconId"],
             onDelete = ForeignKey.SET_NULL,
         ),
+        ForeignKey(
+            entity = GlossaryArticle::class,
+            parentColumns = ["id"],
+            childColumns = ["linkedArticleId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+        ForeignKey(ContentGroup::class, ["id"], ["groupId"], onDelete = ForeignKey.SET_NULL),
     ],
-    indices = [Index("mapId"), Index("linkedMapId"), Index("customIconId")],
+    indices = [Index("mapId"), Index("linkedMapId"), Index("customIconId"), Index("linkedArticleId"), Index("groupId")],
 )
 internal data class MapMarker(
     @PrimaryKey val id: String,
@@ -47,4 +54,6 @@ internal data class MapMarker(
     @ColumnInfo(defaultValue = "'CIRCLE'") val shape: MarkerShape = MarkerShape.CIRCLE,
     val color: Int? = null,
     val customIconId: String? = null,
+    val linkedArticleId: String? = null,
+    val groupId: String? = null,
 )

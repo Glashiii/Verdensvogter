@@ -34,14 +34,16 @@
                 app:iconPadding="0dp"
                 app:iconSize="24dp" />
 
-            <EditText
-                android:id="@+id/articleTitle"
+            <TextView
+                android:id="@+id/glossaryTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
-                android:text="@string/header" />
+                android:text="@string/glossary_title"
+                android:textAppearance="?attr/textAppearanceTitleLarge"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/mapTitle"
@@ -56,6 +58,17 @@
                 android:textAppearance="?attr/textAppearanceTitleLarge"
                 android:visibility="gone" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/mapGroupsButton"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@string/group_section"
+                android:text="@string/group_dropdown"
+                android:visibility="gone" />
+
         </LinearLayout>
 
 
@@ -64,62 +77,12 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <LinearLayout
-                android:id="@+id/knowledgeContent"
+            <include
+                android:id="@+id/glossary"
+                layout="@layout/view_glossary"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="vertical">
-
-        <EditText
-            android:id="@+id/editText1"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@null"
-            android:gravity="top|start"
-            android:inputType="textMultiLine"
-            android:text=""
-            android:textSize="16sp" />
-
-        <TextView
-            android:id="@+id/textNotEditable"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:text=""
-
-            android:textSize="16sp"
-            android:visibility="gone" />
-
-
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/modeToggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="bottom"
-            app:checkedButton="@id/editButton"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/editButton"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/edit_button" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/previewButton"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/preview_button" />
-
-        </com.google.android.material.button.MaterialButtonToggleGroup>
-
-            </LinearLayout>
+                android:visibility="gone" />
 
             <LinearLayout
                 android:id="@+id/mapContent"
@@ -243,10 +206,10 @@
     </LinearLayout>
 
 
-    <com.google.android.material.navigation.NavigationView
-        app:menu="@menu/drawer_menu"
-        android:id="@+id/navigationView"
-        android:layout_width="280dp"
+    <include
+        android:id="@+id/projectDrawer"
+        layout="@layout/view_project_drawer"
+        android:layout_width="312dp"
         android:layout_height="match_parent"
         android:layout_gravity="start" />
 

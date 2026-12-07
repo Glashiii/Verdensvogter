@@ -32,6 +32,8 @@ import androidx.appcompat.R as AppCompatR
 
 internal class MarkerEditorDialog : DialogFragment() {
     private var linkedMapId: String? = null
+    private var linkedArticleId: String? = null
+    private var groupId: String? = null
     private var shape = MarkerShape.CIRCLE
     private val customIconId = MutableStateFlow<String?>(null)
     private val maps by lazy { ViewModelProvider(requireActivity())[MapsViewModel::class.java] }
@@ -44,6 +46,8 @@ internal class MarkerEditorDialog : DialogFragment() {
         super.onCreate(savedInstanceState)
         val state = savedInstanceState ?: requireArguments()
         linkedMapId = state.getString(LINKED_MAP_ID)
+        linkedArticleId = state.getString(LINKED_ARTICLE_ID)
+        groupId = state.getString(GROUP_ID)
         shape = state.getString(SHAPE)?.let(MarkerShape::valueOf) ?: MarkerShape.CIRCLE
         customIconId.value = state.getString(CUSTOM_ICON_ID)
     }
@@ -51,6 +55,8 @@ internal class MarkerEditorDialog : DialogFragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(LINKED_MAP_ID, linkedMapId)
+        outState.putString(LINKED_ARTICLE_ID, linkedArticleId)
+        outState.putString(GROUP_ID, groupId)
         outState.putString(SHAPE, shape.name)
         outState.putString(CUSTOM_ICON_ID, customIconId.value)
     }
@@ -72,6 +78,9 @@ internal class MarkerEditorDialog : DialogFragment() {
         val binding = DialogMarkerEditorBinding.inflate(layoutInflater)
         binding.markerTitle.setText(original.title)
         binding.markerDescription.setText(original.description)
+        binding.markerInsertLink.setOnClickListener {
+            binding.markerDescription.insertArticleLink(maps.state.value.articles)
+        }
         binding.markerColor.setText(arguments.getString(COLOR).orEmpty())
         fun updatePreview() {
             val icon = maps.state.value.customIcons[customIconId.value]
@@ -117,17 +126,34 @@ internal class MarkerEditorDialog : DialogFragment() {
             }
         }
         fun updateEditorOptions(state: MapsState) {
+            val groups = state.groups.filter { it.mapId == original.mapId }
+            val group = groups.find { it.id == groupId }
+            binding.markerGroup.text = group?.let { getString(R.string.group_assigned, it.title) }
+                ?: getString(R.string.group_none)
             val target = state.maps.find { it.id == linkedMapId && it.id != original.mapId }
             binding.markerMapLink.text = target?.let { getString(R.string.marker_linked_map, it.title) }
                 ?: getString(R.string.marker_no_map_link)
+            val article = state.articles.find { it.id == linkedArticleId }
+            binding.markerArticleLink.text = article?.let { getString(R.string.marker_linked_article, it.title) }
+                ?: getString(R.string.marker_no_article_link)
             val editable = !state.busy && submission.pending == null && submission.iconImport.value == null
             binding.markerMapLink.isEnabled = editable && state.maps.any { it.id != original.mapId }
+            binding.markerArticleLink.isEnabled = editable && state.articles.isNotEmpty()
+            binding.markerInsertLink.isEnabled = editable
+            binding.markerGroup.isEnabled = editable && groups.isNotEmpty()
             binding.markerShape.isEnabled = editable
             binding.markerColorLayout.isEnabled = editable
             binding.markerRecentColors.isEnabled = editable
             binding.markerGradientPicker.isEnabled = editable
             binding.markerRecentColors.isVisible = state.recentMarkerColors.isNotEmpty()
             (dialog as? AlertDialog)?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = editable
+        }
+        binding.markerGroup.setOnClickListener {
+            val groups = maps.state.value.groups.filter { it.mapId == original.mapId }
+            chooseContentGroup(requireContext(), groups, groupId, false) {
+                groupId = it
+                updateEditorOptions(maps.state.value)
+            }
         }
         binding.markerMapLink.setOnClickListener {
             val candidates = maps.state.value.maps.filterNot { it.id == original.mapId }
@@ -137,6 +163,20 @@ internal class MarkerEditorDialog : DialogFragment() {
                 .setTitle(R.string.marker_choose_map)
                 .setSingleChoiceItems(labels.toTypedArray(), selected) { picker, index ->
                     linkedMapId = candidates.getOrNull(index - 1)?.id
+                    updateEditorOptions(maps.state.value)
+                    picker.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        binding.markerArticleLink.setOnClickListener {
+            val articles = maps.state.value.articles
+            val labels = listOf(getString(R.string.marker_no_article_link)) + articles.map { it.title }
+            val selected = articles.indexOfFirst { it.id == linkedArticleId } + 1
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.marker_choose_article)
+                .setSingleChoiceItems(labels.toTypedArray(), selected) { picker, index ->
+                    linkedArticleId = articles.getOrNull(index - 1)?.id
                     updateEditorOptions(maps.state.value)
                     picker.dismiss()
                 }
@@ -232,6 +272,8 @@ internal class MarkerEditorDialog : DialogFragment() {
                     shape = shape,
                     color = color,
                     customIconId = customIconId.value,
+                    linkedArticleId = linkedArticleId,
+                    groupId = groupId,
                 )
                 val pending = maps.saveMarker(marker)
                 submission.pending = pending
@@ -273,6 +315,8 @@ internal class MarkerEditorDialog : DialogFragment() {
         private const val TITLE = "title"
         private const val DESCRIPTION = "description"
         private const val LINKED_MAP_ID = "linked_map_id"
+        private const val LINKED_ARTICLE_ID = "linked_article_id"
+        private const val GROUP_ID = "group_id"
         private const val SHAPE = "shape"
         private const val COLOR = "color"
         private const val CUSTOM_ICON_ID = "custom_icon_id"
@@ -286,6 +330,8 @@ internal class MarkerEditorDialog : DialogFragment() {
                 putString(TITLE, marker.title)
                 putString(DESCRIPTION, marker.description)
                 putString(LINKED_MAP_ID, marker.linkedMapId)
+                putString(LINKED_ARTICLE_ID, marker.linkedArticleId)
+                putString(GROUP_ID, marker.groupId)
                 putString(SHAPE, marker.shape.name)
                 putString(COLOR, marker.color?.let(::formatMarkerColor))
                 putString(CUSTOM_ICON_ID, marker.customIconId)

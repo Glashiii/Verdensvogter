@@ -24,6 +24,32 @@ internal class MapRepository(
 
     fun listMaps(): List<MapEntity> = dao.listMaps(WORLD_ID)
 
+    fun listArticles(): List<GlossaryArticle> = dao.listArticles(WORLD_ID)
+
+    fun saveArticle(id: String, title: String, body: String, folderId: String? = null): GlossaryArticle {
+        val article = GlossaryArticle(id, WORLD_ID, title, body, folderId)
+        database.runInTransaction {
+            dao.insertWorld(WorldEntity(WORLD_ID))
+            dao.saveArticle(article)
+        }
+        return article
+    }
+
+    fun listGroups(): List<ContentGroup> = dao.listGroups(WORLD_ID)
+
+    fun createGroup(mapId: String?, parentId: String?, title: String): ContentGroup {
+        val group = ContentGroup(UUID.randomUUID().toString(), WORLD_ID, mapId, parentId, title)
+        database.runInTransaction {
+            dao.insertWorld(WorldEntity(WORLD_ID))
+            dao.insertGroup(group)
+        }
+        return group
+    }
+
+    fun updateGroup(group: ContentGroup) = dao.updateGroup(group)
+
+    fun deleteGroup(group: ContentGroup) = dao.deleteGroup(group)
+
     fun renameMap(id: String, title: String) = dao.renameMap(WORLD_ID, id, title)
 
     fun deleteMap(id: String): MapsAfterDeletion {

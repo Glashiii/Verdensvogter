@@ -14,6 +14,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Update
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
@@ -103,14 +104,32 @@ internal interface MapDao {
 
     @Query("SELECT * FROM custom_marker_icons ORDER BY rowid DESC")
     fun listCustomIcons(): List<CustomMarkerIconEntity>
+
+    @Query("SELECT * FROM glossary_articles WHERE worldId = :worldId ORDER BY rowid DESC")
+    fun listArticles(worldId: String): List<GlossaryArticle>
+
+    @Upsert
+    fun saveArticle(article: GlossaryArticle)
+
+    @Query("SELECT * FROM content_groups WHERE worldId = :worldId ORDER BY rowid")
+    fun listGroups(worldId: String): List<ContentGroup>
+
+    @Insert
+    fun insertGroup(group: ContentGroup)
+
+    @Update
+    fun updateGroup(group: ContentGroup)
+
+    @Delete
+    fun deleteGroup(group: ContentGroup)
 }
 
 @Database(
     entities = [
         WorldEntity::class, MapEntity::class, MapMarker::class, RecentMarkerColor::class,
-        CustomMarkerIconEntity::class,
+        CustomMarkerIconEntity::class, GlossaryArticle::class, ContentGroup::class,
     ],
-    version = 5,
+    version = 7,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4)],
 )
 internal abstract class MapDatabase : RoomDatabase() {
@@ -138,12 +157,57 @@ internal abstract class MapDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """
+                    CREATE TABLE glossary_articles (
+                        id TEXT NOT NULL PRIMARY KEY, worldId TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+                        FOREIGN KEY(worldId) REFERENCES worlds(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                connection.execSQL("CREATE INDEX index_glossary_articles_worldId ON glossary_articles(worldId)")
+                connection.execSQL(
+                    "ALTER TABLE map_markers ADD COLUMN linkedArticleId TEXT REFERENCES glossary_articles(id) ON DELETE SET NULL",
+                )
+                connection.execSQL("CREATE INDEX index_map_markers_linkedArticleId ON map_markers(linkedArticleId)")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """
+                    CREATE TABLE content_groups (
+                        id TEXT NOT NULL PRIMARY KEY, worldId TEXT NOT NULL, mapId TEXT, parentId TEXT,
+                        title TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 1,
+                        FOREIGN KEY(worldId) REFERENCES worlds(id) ON DELETE CASCADE,
+                        FOREIGN KEY(mapId) REFERENCES maps(id) ON DELETE CASCADE,
+                        FOREIGN KEY(parentId) REFERENCES content_groups(id) ON DELETE SET NULL
+                    )
+                    """.trimIndent(),
+                )
+                connection.execSQL("CREATE INDEX index_content_groups_worldId ON content_groups(worldId)")
+                connection.execSQL("CREATE INDEX index_content_groups_mapId ON content_groups(mapId)")
+                connection.execSQL("CREATE INDEX index_content_groups_parentId ON content_groups(parentId)")
+                connection.execSQL(
+                    "ALTER TABLE map_markers ADD COLUMN groupId TEXT REFERENCES content_groups(id) ON DELETE SET NULL",
+                )
+                connection.execSQL("CREATE INDEX index_map_markers_groupId ON map_markers(groupId)")
+                connection.execSQL(
+                    "ALTER TABLE glossary_articles ADD COLUMN folderId TEXT REFERENCES content_groups(id) ON DELETE SET NULL",
+                )
+                connection.execSQL("CREATE INDEX index_glossary_articles_folderId ON glossary_articles(folderId)")
+            }
+        }
+
         private var instance: MapDatabase? = null
 
         @Synchronized
         fun open(context: Context): MapDatabase =
             instance ?: Room.databaseBuilder(
                 context.applicationContext, MapDatabase::class.java, "verdensvogter.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5).build().also { instance = it }
+            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
     }
 }

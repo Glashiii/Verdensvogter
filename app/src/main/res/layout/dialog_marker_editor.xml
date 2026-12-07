@@ -46,6 +46,20 @@
 
         </com.google.android.material.textfield.TextInputLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/markerInsertLink"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/glossary_insert_link" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/markerGroup"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/group_none" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -108,6 +122,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/marker_no_map_link" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/markerArticleLink"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/marker_no_article_link" />
 
         <TextView
             android:id="@+id/markerSaveError"
