@@ -178,6 +178,19 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun deleteArticle(id: String) {
+        if (state.value.articles.none { it.id == id }) return
+        updateMaps(R.string.glossary_delete_error) { current ->
+            repository.deleteArticle(id)
+            current.copy(
+                articles = current.articles.filterNot { it.id == id },
+                markers = current.markers.map { marker ->
+                    if (marker.linkedArticleId == id) marker.copy(linkedArticleId = null) else marker
+                },
+            )
+        }
+    }
+
     fun saveMarker(marker: MapMarker): Deferred<Boolean> = viewModelScope.async {
         val stateBeforeSave = state.value
         if (stateBeforeSave.selectedMapId != marker.mapId || marker.title.isBlank()) return@async false

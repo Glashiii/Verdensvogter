@@ -26,6 +26,8 @@ internal class MapRepository(
 
     fun listArticles(): List<GlossaryArticle> = dao.listArticles(WORLD_ID)
 
+    fun deleteArticle(id: String) = dao.deleteArticle(WORLD_ID, id)
+
     fun saveArticle(id: String, title: String, body: String, folderId: String? = null): GlossaryArticle {
         val article = GlossaryArticle(id, WORLD_ID, title, body, folderId)
         database.runInTransaction {

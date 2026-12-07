@@ -111,6 +111,9 @@ internal interface MapDao {
     @Upsert
     fun saveArticle(article: GlossaryArticle)
 
+    @Query("DELETE FROM glossary_articles WHERE worldId = :worldId AND id = :articleId")
+    fun deleteArticle(worldId: String, articleId: String)
+
     @Query("SELECT * FROM content_groups WHERE worldId = :worldId ORDER BY rowid")
     fun listGroups(worldId: String): List<ContentGroup>
 

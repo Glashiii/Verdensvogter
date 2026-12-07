@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import ru.glashiii.Verdensvogter.R
 import ru.glashiii.Verdensvogter.databinding.ViewGlossaryBinding
 
@@ -22,6 +23,7 @@ internal class GlossaryScreen(
     private var openArticleId = savedInstanceState?.getString(OPEN_ARTICLE)
     private var articleOpenedFromMap = savedInstanceState?.getBoolean(ARTICLE_FROM_MAP) ?: false
     private val articleHistory = savedInstanceState?.getStringArrayList(ARTICLE_HISTORY).orEmpty().toMutableList()
+    private var deletingArticleId = savedInstanceState?.getString(DELETING_ARTICLE)
 
     val isReading: Boolean get() = openArticleId != null
 
@@ -51,6 +53,11 @@ internal class GlossaryScreen(
                 ArticleEditorDialog.newInstance(article).show(host.supportFragmentManager, ARTICLE_EDITOR_TAG)
             }
         }
+        glossary.deleteArticle.setOnClickListener {
+            val state = mapsViewModel.state.value
+            val article = state.articles.find { it.id == openArticleId }
+            if (!state.busy && article != null) confirmDeletion(article)
+        }
         glossary.backFromArticle.setOnClickListener { goBackFromArticle() }
         host.supportFragmentManager.setFragmentResultListener(ArticleEditorDialog.RESULT, host) { _, result ->
             val id = result.getString(ArticleEditorDialog.ARTICLE_ID)
@@ -78,7 +85,32 @@ internal class GlossaryScreen(
         else openArticle(previous, articleOpenedFromMap)
     }
 
+    private fun confirmDeletion(article: GlossaryArticle) {
+        MaterialAlertDialogBuilder(host)
+            .setTitle(R.string.glossary_delete_article)
+            .setMessage(host.getString(R.string.glossary_delete_confirm, article.title))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.marker_delete) { _, _ ->
+                if (!mapsViewModel.state.value.busy) {
+                    deletingArticleId = article.id
+                    mapsViewModel.deleteArticle(article.id)
+                }
+            }
+            .show()
+    }
+
     fun render(state: MapsState) {
+        val deletingId = deletingArticleId
+        if (deletingId != null && state.ready && !state.busy) {
+            deletingArticleId = null
+            if (state.articles.none { it.id == deletingId }) {
+                articleHistory.removeAll { it == deletingId }
+                if (openArticleId == deletingId) {
+                    goBackFromArticle()
+                    return
+                }
+            }
+        }
         val rows = contentRows(state.groups.filter { it.mapId == null }, state.articles, collapsedGroups)
         articleTree.submit(rows, !state.busy)
         val reading = isReading
@@ -99,6 +131,8 @@ internal class GlossaryScreen(
             }
             glossary.articleBody.showArticleLinks(body, state.articles, ::followArticleLink)
             glossary.editArticle.isEnabled = article != null && !state.busy
+            glossary.deleteArticle.isVisible = article != null
+            glossary.deleteArticle.isEnabled = !state.busy
             glossary.backFromArticle.setText(
                 when {
                     articleHistory.isNotEmpty() -> R.string.glossary_back_to_article
@@ -125,12 +159,14 @@ internal class GlossaryScreen(
         outState.putString(OPEN_ARTICLE, openArticleId)
         outState.putBoolean(ARTICLE_FROM_MAP, articleOpenedFromMap)
         outState.putStringArrayList(ARTICLE_HISTORY, ArrayList(articleHistory))
+        outState.putString(DELETING_ARTICLE, deletingArticleId)
     }
 
     private companion object {
         const val OPEN_ARTICLE = "open_article"
         const val ARTICLE_FROM_MAP = "article_from_map"
         const val ARTICLE_HISTORY = "article_history"
+        const val DELETING_ARTICLE = "deleting_article"
         const val ARTICLE_EDITOR_TAG = "article_editor"
     }
 }
