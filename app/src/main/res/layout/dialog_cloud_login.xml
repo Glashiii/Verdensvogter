@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
@@ -12,6 +13,9 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/cloudNameField"
+            style="@style/Widget.Verdensvogter.Input"
+            android:layout_marginTop="10dp"
+            app:startIconDrawable="@drawable/ic_account_24"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_name"
@@ -29,6 +33,9 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/cloudEmailField"
+            style="@style/Widget.Verdensvogter.Input"
+            android:layout_marginTop="10dp"
+            app:startIconDrawable="@drawable/ic_mail_24"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_email">
@@ -44,6 +51,10 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/cloudPasswordField"
+            style="@style/Widget.Verdensvogter.Input"
+            android:layout_marginTop="10dp"
+            app:startIconDrawable="@drawable/ic_lock_24"
+            app:endIconMode="password_toggle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_password">
@@ -59,6 +70,10 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/cloudConfirmationField"
+            style="@style/Widget.Verdensvogter.Input"
+            android:layout_marginTop="10dp"
+            app:startIconDrawable="@drawable/ic_lock_24"
+            app:endIconMode="password_toggle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_password_confirmation"
@@ -69,6 +84,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:autofillHints="newPassword"
+                android:imeOptions="actionDone"
                 android:inputType="textPassword"
                 android:saveEnabled="false" />
         </com.google.android.material.textfield.TextInputLayout>
@@ -95,7 +111,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/cloudAuthSwitch"
-            style="?attr/borderlessButtonStyle"
+            style="@style/Widget.Verdensvogter.Link"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"

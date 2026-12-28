@@ -3,6 +3,7 @@ package ru.glashiii.Verdensvogter.cloud
 import android.app.Dialog
 import android.os.Bundle
 import android.util.Patterns
+import android.view.inputmethod.EditorInfo
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
@@ -17,8 +18,8 @@ import kotlinx.coroutines.launch
 import ru.glashiii.Verdensvogter.R
 import ru.glashiii.Verdensvogter.databinding.DialogCloudLoginBinding
 import ru.glashiii.Verdensvogter.maps.AccountFormState
-import ru.glashiii.Verdensvogter.maps.CloudAction
 import ru.glashiii.Verdensvogter.maps.MapsViewModel
+import ru.glashiii.Verdensvogter.maps.fitEditorWindow
 
 internal class AccountDialog : DialogFragment() {
     private val viewModel by lazy { ViewModelProvider(requireActivity())[MapsViewModel::class.java] }
@@ -27,7 +28,7 @@ internal class AccountDialog : DialogFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        registration = savedInstanceState?.getBoolean(REGISTRATION) ?: false
+        registration = savedInstanceState?.getBoolean(REGISTRATION) ?: requireArguments().getBoolean(REGISTRATION)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.accountForm.collect(::render)
@@ -38,6 +39,18 @@ internal class AccountDialog : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val binding = DialogCloudLoginBinding.inflate(layoutInflater)
         form = binding
+        binding.cloudPassword.setOnEditorActionListener { _, action, _ ->
+            if (!registration && action == EditorInfo.IME_ACTION_DONE) {
+                submit()
+                true
+            } else false
+        }
+        binding.cloudConfirmation.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) {
+                submit()
+                true
+            } else false
+        }
         binding.cloudAuthSwitch.setOnClickListener {
             registration = !registration
             binding.cloudConfirmation.text?.clear()
@@ -50,7 +63,7 @@ internal class AccountDialog : DialogFragment() {
             .setTitle(R.string.cloud_login_title)
             .setPositiveButton(R.string.cloud_login, null)
             .setNegativeButton(R.string.action_cancel, null)
-            .create()
+            .create().apply { setOnShowListener { fitEditorWindow { isCancelable } } }
     }
 
     override fun onStart() {
@@ -87,6 +100,8 @@ internal class AccountDialog : DialogFragment() {
         window.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = !busy
         binding.cloudNameField.isVisible = registration
         binding.cloudConfirmationField.isVisible = registration
+        binding.cloudPasswordField.helperText = if (registration) getString(R.string.cloud_password_hint) else null
+        binding.cloudPassword.imeOptions = if (registration) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
         fields(binding).forEach { it.isEnabled = !busy }
         binding.cloudAuthSwitch.isEnabled = !busy
         binding.cloudAuthSwitch.setText(if (registration) R.string.cloud_login_switch else R.string.cloud_register)
@@ -120,8 +135,7 @@ internal class AccountDialog : DialogFragment() {
             field.editText?.requestFocus()
             return
         }
-        val action = arguments?.getString(ACTION)?.let(CloudAction::valueOf)
-        viewModel.submitCloudAccount(email, password, name, action)
+        viewModel.submitCloudAccount(email, password, name)
     }
 
     private fun fields(binding: DialogCloudLoginBinding): List<TextInputLayout> =
@@ -130,12 +144,11 @@ internal class AccountDialog : DialogFragment() {
     companion object {
         private const val TAG = "cloud-account"
         private const val REGISTRATION = "registration"
-        private const val ACTION = "action"
 
-        fun open(manager: FragmentManager, action: CloudAction?) {
+        fun open(manager: FragmentManager, register: Boolean) {
             if (manager.isStateSaved || manager.findFragmentByTag(TAG) != null) return
             val dialog = AccountDialog()
-            dialog.arguments = Bundle().apply { putString(ACTION, action?.name) }
+            dialog.arguments = Bundle().apply { putBoolean(REGISTRATION, register) }
             dialog.showNow(manager, TAG)
         }
     }

@@ -25,24 +25,26 @@ private const val LEGACY_CLOUD_WORLD_ID = "00000000-0000-0000-0000-000000000000"
 
 internal data class CloudLink(val worldId: String, val revision: Long)
 
+internal fun WorldEntity.cloudLink(account: String): CloudLink? =
+    cloudRevision?.takeIf { cloudAccount == account }?.let {
+        CloudLink(cloudWorldId ?: LEGACY_CLOUD_WORLD_ID, it)
+    }
+
 internal class WorldArchive(
     private val context: Context,
     private val database: MapDatabase,
     private val images: File,
     private val decodePreview: (File) -> Bitmap,
+    private val worldId: String,
 ) {
     private val dao = database.maps()
 
     fun temporaryFile(): File = File.createTempFile("world-", ".zip", context.cacheDir)
 
-    fun cloudLink(account: String): CloudLink? {
-        val world = dao.world(WORLD_ID)?.takeIf { it.cloudAccount == account } ?: return null
-        val revision = world.cloudRevision ?: return null
-        return CloudLink(world.cloudWorldId ?: LEGACY_CLOUD_WORLD_ID, revision)
-    }
+    fun cloudLink(account: String): CloudLink? = dao.world(worldId)?.cloudLink(account)
 
     fun hasLocalChanges(account: String): Boolean {
-        val world = dao.world(WORLD_ID)
+        val world = dao.world(worldId)
         val data = readLocal()
         val baseline = world?.takeIf { it.cloudAccount == account }?.cloudFingerprint
         if (baseline == null) return data.maps.isNotEmpty() || data.articles.isNotEmpty() ||
@@ -55,7 +57,7 @@ internal class WorldArchive(
         val manifest = data.toJson().apply { put("selectedMapId", data.selectedMapId) }
             .toString().toByteArray(Charsets.UTF_8)
         if (manifest.size > MAX_MANIFEST_BYTES) throw IOException("World manifest is too large")
-        val directory = directory(dao.world(WORLD_ID)?.imageGeneration)
+        val directory = directory(dao.world(worldId)?.imageGeneration)
         var imageBudget = MAX_IMAGE_BYTES
         ZipOutputStream(file.outputStream().buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("world.json"))
@@ -73,27 +75,31 @@ internal class WorldArchive(
 
     fun recordUpload(account: String, link: CloudLink, fingerprint: String) {
         database.runInTransaction {
-            dao.insertWorld(WorldEntity(WORLD_ID))
-            dao.recordCloudVersion(WORLD_ID, account, link.worldId, link.revision, fingerprint)
+            dao.insertWorld(WorldEntity(worldId))
+            dao.recordCloudVersion(worldId, account, link.worldId, link.revision, fingerprint)
         }
     }
 
-    fun restore(file: File, account: String, link: CloudLink) {
+    fun restore(file: File, account: String, link: CloudLink, title: String? = null) {
         val generation = UUID.randomUUID().toString()
         val staged = directory(generation)
         if (!staged.mkdirs()) throw IOException("Could not stage map images")
-        val previous = dao.world(WORLD_ID)
-        val previousMaps = dao.listMaps(WORLD_ID)
+        val previous = dao.world(worldId)
+        val previousMaps = dao.listMaps(worldId)
         var committed = false
         try {
-            val data = extract(file, staged)
+            val extracted = extract(file, staged)
             database.runInTransaction {
-                dao.deleteWorld(WORLD_ID)
-                dao.clearCustomIcons()
-                dao.clearRecentColors()
+                val data = extracted.avoidCollisions(dao.otherWorldContentIds(worldId).toSet(), staged)
+                dao.deleteWorld(worldId)
+                dao.clearCustomIcons(worldId)
+                dao.clearRecentColors(worldId)
                 dao.insertWorld(
                     WorldEntity(
-                        WORLD_ID, data.selectedMapId, generation, account, link.revision, data.fingerprint(), link.worldId,
+                        id = worldId,
+                        selectedMapId = data.selectedMapId,
+                        imageGeneration = generation,
+                        title = previous?.title ?: title,
                     ),
                 )
                 data.maps.forEach(dao::insertMap)
@@ -102,7 +108,10 @@ internal class WorldArchive(
                 data.articles.asReversed().forEach(dao::saveArticle)
                 data.icons.asReversed().forEach(dao::insertCustomIcon)
                 data.markers.forEach(dao::saveMarker)
-                data.recentColors.asReversed().forEach { dao.recordMarkerColor(RecentMarkerColor(it)) }
+                data.recentColors.asReversed().forEach {
+                    dao.recordMarkerColor(RecentMarkerColor(it, worldId = worldId))
+                }
+                dao.recordCloudVersion(worldId, account, link.worldId, link.revision, readLocal().fingerprint())
             }
             committed = true
         } finally {
@@ -124,7 +133,7 @@ internal class WorldArchive(
                 val json = ByteArrayOutputStream()
                 zip.copyBounded(json, MAX_MANIFEST_BYTES.toLong())
                 zip.closeEntry()
-                val data = Snapshot.fromJson(JSONObject(json.toString(Charsets.UTF_8.name())))
+                val data = Snapshot.fromJson(JSONObject(json.toString(Charsets.UTF_8.name())), worldId)
                 val remaining = data.maps.associateBy { "maps/${it.id}" }.toMutableMap()
                 var budget = MAX_IMAGE_BYTES
                 while (true) {
@@ -152,10 +161,10 @@ internal class WorldArchive(
     private fun directory(generation: String?): File = generation?.let { File(images, it) } ?: images
 
     private fun readLocal(): Snapshot {
-        val maps = dao.listMaps(WORLD_ID)
+        val maps = dao.listMaps(worldId)
         return Snapshot(
-            maps, dao.listGroups(WORLD_ID), dao.listArticles(WORLD_ID), dao.listCustomIcons(),
-            maps.flatMap { dao.listMarkers(it.id) }, dao.recentMarkerColors(), dao.selectedMapId(WORLD_ID),
+            maps, dao.listGroups(worldId), dao.listArticles(worldId), dao.listCustomIcons(worldId),
+            maps.flatMap { dao.listMarkers(it.id) }, dao.recentMarkerColors(worldId), dao.selectedMapId(worldId),
         )
     }
 
@@ -200,21 +209,21 @@ internal class WorldArchive(
         }
 
         companion object {
-            fun fromJson(json: JSONObject): Snapshot {
+            fun fromJson(json: JSONObject, worldId: String): Snapshot {
                 require(json.getInt("version") == 1)
                 val maps = json.decode("maps") {
                     val id = getString("id")
                     require(UUID.fromString(id).toString() == id)
-                    MapEntity(id, WORLD_ID, getString("title"), getLong("importedAt"))
+                    MapEntity(id, worldId, getString("title"), getLong("importedAt"))
                 }
                 val groups = json.decode("groups") {
                     ContentGroup(
-                        getString("id"), WORLD_ID, nullableString("mapId"), nullableString("parentId"),
+                        getString("id"), worldId, nullableString("mapId"), nullableString("parentId"),
                         getString("title"), getBoolean("visible"),
                     )
                 }
                 val articles = json.decode("articles") {
-                    GlossaryArticle(getString("id"), WORLD_ID, getString("title"), getString("body"), nullableString("folderId"))
+                    GlossaryArticle(getString("id"), worldId, getString("title"), getString("body"), nullableString("folderId"))
                 }
                 val icons = json.decode("icons") {
                     val png = Base64.decode(getString("png"), Base64.NO_WRAP)
@@ -222,7 +231,7 @@ internal class WorldArchive(
                     BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
                     require(bounds.outWidth in 1..128 && bounds.outHeight in 1..128 && bounds.outMimeType == "image/png")
                     requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size)).recycle()
-                    CustomMarkerIconEntity(getString("id"), getString("title"), png)
+                    CustomMarkerIconEntity(getString("id"), getString("title"), png, worldId)
                 }
                 val markers = json.decode("markers") {
                     MapMarker(
@@ -239,6 +248,44 @@ internal class WorldArchive(
                     json.nullableString("selectedMapId"),
                 ).also { it.validateReferences() }
             }
+        }
+
+        fun avoidCollisions(reservedIds: Set<String>, staged: File): Snapshot {
+            val ids = maps.map { it.id } + groups.map { it.id } + articles.map { it.id } +
+                icons.map { it.id } + markers.map { it.id }
+            val replacements = ids.filter { it in reservedIds }.distinct().associateWith { UUID.randomUUID().toString() }
+            if (replacements.isEmpty()) return this
+            fun remap(id: String): String = replacements[id] ?: id
+            fun optional(id: String?): String? = id?.let(::remap)
+            val articleIds = articles.associate { it.id to remap(it.id) }
+            return copy(
+                maps = maps.map { map ->
+                    val id = remap(map.id)
+                    if (id != map.id && !File(staged, map.id).renameTo(File(staged, id))) {
+                        throw IOException("Could not stage the map image")
+                    }
+                    map.copy(id = id)
+                },
+                groups = groups.map { group ->
+                    group.copy(id = remap(group.id), mapId = optional(group.mapId), parentId = optional(group.parentId))
+                },
+                articles = articles.map { article ->
+                    article.copy(
+                        id = remap(article.id), folderId = optional(article.folderId),
+                        body = ArticleLinks.remap(article.body, articleIds),
+                    )
+                },
+                icons = icons.map { it.copy(id = remap(it.id)) },
+                markers = markers.map { marker ->
+                    marker.copy(
+                        id = remap(marker.id), mapId = remap(marker.mapId), groupId = optional(marker.groupId),
+                        customIconId = optional(marker.customIconId), linkedMapId = optional(marker.linkedMapId),
+                        linkedArticleId = optional(marker.linkedArticleId),
+                        description = ArticleLinks.remap(marker.description, articleIds),
+                    )
+                },
+                selectedMapId = optional(selectedMapId),
+            )
         }
 
         private fun validateReferences() {

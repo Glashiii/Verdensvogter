@@ -27,6 +27,7 @@ import ru.glashiii.Verdensvogter.maps.ArticleEditorDialog
 import ru.glashiii.Verdensvogter.maps.MapDatabase
 import ru.glashiii.Verdensvogter.maps.MapRepository
 import ru.glashiii.Verdensvogter.maps.MapsViewModel
+import ru.glashiii.Verdensvogter.maps.WORLD_ID
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -47,6 +48,10 @@ class GlossaryNavigationTest {
                 scenario.onActivity { maps = ViewModelProvider(it)[MapsViewModel::class.java] }
                 runBlocking {
                     withTimeout(5_000) { maps.state.first { it.ready && !it.busy } }
+                }
+                scenario.onActivity { maps.openWorld(WORLD_ID) }
+                runBlocking {
+                    withTimeout(5_000) { maps.state.first { it.worldId == WORLD_ID && !it.busy } }
                 }
                 scenario.onActivity { activity ->
                     activity.findViewById<View>(R.id.drawerKnowledge).performClick()

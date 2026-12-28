@@ -5,6 +5,25 @@ import org.junit.Test
 
 class ContentTreeTest {
     @Test
+    fun searchingTitlesShowsNestedMatchesAndTheirParents() {
+        val root = ContentGroup("root", "world", null, null, "География")
+        val city = root.copy(id = "city", parentId = root.id, title = "Города")
+        val port = GlossaryArticle("a", "world", "Северный порт", "", city.id)
+        val fort = port.copy(id = "b", title = "Крепость")
+        val folders = listOf(root, city)
+        val articles = listOf(fort, port)
+        assertEquals(
+            contentRows(folders, listOf(port)),
+            searchGlossary(folders, articles, "ПОРТ", emptySet()),
+        )
+        assertEquals(
+            contentRows(folders),
+            searchGlossary(folders, articles, "город", emptySet()),
+        )
+        assertEquals(emptyList<ContentRow>(), searchGlossary(folders, articles, "река", emptySet()))
+    }
+
+    @Test
     fun findingANestedFolderKeepsItsAncestorsAndOmitsOtherBranches() {
         val root = ContentGroup("root", "world", null, null, "География")
         val region = root.copy(id = "region", parentId = root.id, title = "Регионы")

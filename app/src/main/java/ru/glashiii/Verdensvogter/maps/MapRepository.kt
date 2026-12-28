@@ -18,32 +18,33 @@ import java.util.concurrent.Callable
 internal class MapRepository(
     private val context: Context,
     private val database: MapDatabase,
+    private val worldId: String = WORLD_ID,
 ) {
     private val dao = database.maps()
     private val images = File(context.filesDir, "maps")
-    val archive = WorldArchive(context, database, images, ::decodePreview)
+    val archive = WorldArchive(context, database, images, ::decodePreview, worldId)
 
-    fun listMaps(): List<MapEntity> = dao.listMaps(WORLD_ID)
+    fun listMaps(): List<MapEntity> = dao.listMaps(worldId)
 
-    fun listArticles(): List<GlossaryArticle> = dao.listArticles(WORLD_ID)
+    fun listArticles(): List<GlossaryArticle> = dao.listArticles(worldId)
 
-    fun deleteArticle(id: String) = dao.deleteArticle(WORLD_ID, id)
+    fun deleteArticle(id: String) = dao.deleteArticle(worldId, id)
 
     fun saveArticle(id: String, title: String, body: String, folderId: String? = null): GlossaryArticle {
-        val article = GlossaryArticle(id, WORLD_ID, title, body, folderId)
+        val article = GlossaryArticle(id, worldId, title, body, folderId)
         database.runInTransaction {
-            dao.insertWorld(WorldEntity(WORLD_ID))
+            dao.insertWorld(WorldEntity(worldId))
             dao.saveArticle(article)
         }
         return article
     }
 
-    fun listGroups(): List<ContentGroup> = dao.listGroups(WORLD_ID)
+    fun listGroups(): List<ContentGroup> = dao.listGroups(worldId)
 
     fun createGroup(mapId: String?, parentId: String?, title: String): ContentGroup {
-        val group = ContentGroup(UUID.randomUUID().toString(), WORLD_ID, mapId, parentId, title)
+        val group = ContentGroup(UUID.randomUUID().toString(), worldId, mapId, parentId, title)
         database.runInTransaction {
-            dao.insertWorld(WorldEntity(WORLD_ID))
+            dao.insertWorld(WorldEntity(worldId))
             dao.insertGroup(group)
         }
         return group
@@ -53,15 +54,15 @@ internal class MapRepository(
 
     fun deleteGroup(group: ContentGroup) = dao.deleteGroup(group)
 
-    fun renameMap(id: String, title: String) = dao.renameMap(WORLD_ID, id, title)
+    fun renameMap(id: String, title: String) = dao.renameMap(worldId, id, title)
 
     fun deleteMap(id: String): MapsAfterDeletion {
         val result = database.runInTransaction(Callable {
-            dao.deleteMap(WORLD_ID, id)
+            dao.deleteMap(worldId, id)
             val maps = listMaps()
             val selected = selectedMapId().takeIf { previous -> maps.any { it.id == previous } }
                 ?: maps.firstOrNull()?.id
-            dao.selectMap(WORLD_ID, selected)
+            dao.selectMap(worldId, selected)
             MapsAfterDeletion(maps, selected, selected?.let(::listMarkers).orEmpty())
         })
         imageFile(id).delete()
@@ -70,20 +71,20 @@ internal class MapRepository(
 
     fun listMarkers(mapId: String): List<MapMarker> = dao.listMarkers(mapId)
 
-    fun recentMarkerColors(): List<Int> = dao.recentMarkerColors()
+    fun recentMarkerColors(): List<Int> = dao.recentMarkerColors(worldId)
 
     fun saveMarker(marker: MapMarker): List<Int> = database.runInTransaction(Callable {
         dao.saveMarker(marker)
         marker.color?.let { color ->
-            dao.recordMarkerColor(RecentMarkerColor(color))
-            dao.trimRecentMarkerColors(RECENT_COLOR_LIMIT)
+            dao.recordMarkerColor(RecentMarkerColor(color, worldId = worldId))
+            dao.trimRecentMarkerColors(worldId, RECENT_COLOR_LIMIT)
         }
         recentMarkerColors()
     })
 
     fun deleteMarker(marker: MapMarker) = dao.deleteMarker(marker)
 
-    fun listCustomIcons(): List<CustomMarkerIcon> = dao.listCustomIcons().mapNotNull { icon ->
+    fun listCustomIcons(): List<CustomMarkerIcon> = dao.listCustomIcons(worldId).mapNotNull { icon ->
         BitmapFactory.decodeByteArray(icon.png, 0, icon.png.size)?.let {
             CustomMarkerIcon(icon.id, icon.title, it)
         }
@@ -114,20 +115,20 @@ internal class MapRepository(
         val data = ByteArrayOutputStream()
         if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, data)) throw IOException("Could not save the marker image")
         val icon = CustomMarkerIcon(UUID.randomUUID().toString(), imageTitle(uri, R.string.marker_untitled_icon), bitmap)
-        dao.insertCustomIcon(CustomMarkerIconEntity(icon.id, icon.title, data.toByteArray()))
+        dao.insertCustomIcon(CustomMarkerIconEntity(icon.id, icon.title, data.toByteArray(), worldId))
         return icon
     }
 
-    fun selectedMapId(): String? = dao.selectedMapId(WORLD_ID)
+    fun selectedMapId(): String? = dao.selectedMapId(worldId)
 
     fun selectMap(mapId: String) {
-        dao.selectMap(WORLD_ID, mapId)
+        dao.selectMap(worldId, mapId)
     }
 
     fun importMap(uri: Uri): ImportedMap {
         val map = MapEntity(
             id = UUID.randomUUID().toString(),
-            worldId = WORLD_ID,
+            worldId = worldId,
             title = imageTitle(uri, R.string.untitled_map),
             importedAt = System.currentTimeMillis(),
         )
@@ -145,7 +146,7 @@ internal class MapRepository(
             val preview = loadPreview(map.id)
             // Publish the map only after the private copy can be displayed.
             database.runInTransaction {
-                dao.insertWorld(WorldEntity(WORLD_ID))
+                dao.insertWorld(WorldEntity(worldId))
                 dao.insertMap(map)
                 selectMap(map.id)
             }
@@ -188,7 +189,7 @@ internal class MapRepository(
             ?: throw IOException("Could not decode the map image")
     }
 
-    private fun imageDirectory(): File = dao.world(WORLD_ID)?.imageGeneration?.let { File(images, it) } ?: images
+    private fun imageDirectory(): File = dao.world(worldId)?.imageGeneration?.let { File(images, it) } ?: images
 
     private fun imageFile(mapId: String): File = File(imageDirectory(), mapId)
 

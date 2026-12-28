@@ -26,6 +26,8 @@ import java.io.IOException
 import java.util.UUID
 
 internal data class MapsState(
+    val worldId: String = WORLD_ID,
+    val worlds: List<WorldEntity> = emptyList(),
     val maps: List<MapEntity> = emptyList(),
     val articles: List<GlossaryArticle> = emptyList(),
     val groups: List<ContentGroup> = emptyList(),
@@ -34,10 +36,14 @@ internal data class MapsState(
     val markers: List<MapMarker> = emptyList(),
     val recentMarkerColors: List<Int> = emptyList(),
     val customIcons: Map<String, CustomMarkerIcon> = emptyMap(),
+    val library: CloudLibrary? = null,
     val ready: Boolean = false,
     val busy: Boolean = false,
     @get:StringRes val error: Int? = null,
 ) {
+    val world: WorldEntity?
+        get() = worlds.find { it.id == worldId }
+
     val selectedMap: MapEntity?
         get() = maps.find { it.id == selectedMapId }
 
@@ -46,7 +52,11 @@ internal data class MapsState(
 }
 
 internal class MapsViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = MapRepository(application, MapDatabase.open(application))
+    private val database = MapDatabase.open(application)
+    private val dao = database.maps()
+    private val preferences = application.getSharedPreferences("world-selection", Application.MODE_PRIVATE)
+
+    private fun repository(worldId: String): MapRepository = MapRepository(getApplication(), database, worldId)
     private val cloud = CloudClient(application)
     private val mutableState = MutableStateFlow(MapsState())
     val state = mutableState.asStateFlow()
@@ -65,18 +75,61 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    fun loadMaps() = updateMaps(R.string.map_storage_error, ::readWorld)
+    fun loadMaps() = updateMaps(R.string.map_storage_error) { current ->
+        val worlds = dao.listWorlds()
+        if (worlds.isEmpty()) dao.insertWorld(WorldEntity(WORLD_ID))
+        val savedId = preferences.getString("active", null)
+        val worldId = worlds.firstOrNull { it.id == savedId }?.id ?: worlds.firstOrNull()?.id ?: WORLD_ID
+        activateWorld(current, worldId)
+    }
 
-    private fun readWorld(current: MapsState): MapsState {
+    fun openWorld(id: String) {
+        val current = state.value
+        if (current.worldId == id || current.worlds.none { it.id == id }) return
+        updateMaps(R.string.map_storage_error) { activateWorld(it, id) }
+    }
+
+    fun createWorld(title: String) {
+        val name = title.trim()
+        if (name.isBlank() || name.length > 80) return
+        updateMaps(R.string.world_save_error) { current ->
+            val world = WorldEntity(UUID.randomUUID().toString(), title = name)
+            dao.insertWorld(world)
+            activateWorld(current, world.id)
+        }
+    }
+
+    fun renameWorld(id: String, title: String) {
+        val name = title.trim()
+        if (name.isBlank() || name.length > 80 || state.value.worlds.none { it.id == id }) return
+        updateMaps(R.string.world_save_error) { current ->
+            dao.renameWorld(id, name)
+            current.copy(worlds = dao.listWorlds())
+        }
+    }
+
+    private fun activateWorld(current: MapsState, id: String): MapsState {
+        val updated = readWorld(current, id)
+        preferences.edit().putString("active", id).apply()
+        return updated
+    }
+
+    private fun readWorld(current: MapsState, worldId: String): MapsState {
+        val repository = repository(worldId)
+        val worlds = dao.listWorlds()
+        val world = worlds.first { it.id == worldId }
         val maps = repository.listMaps()
         val lastSelectedId = repository.selectedMapId()
         val selected = maps.find { it.id == lastSelectedId } ?: maps.firstOrNull()
         return current.copy(
+            worldId = worldId,
+            worlds = worlds,
+            library = current.library?.let { it.copy(currentId = world.cloudLink(it.account)?.worldId) },
             maps = maps,
             articles = repository.listArticles(),
             groups = repository.listGroups(),
             selectedMapId = selected?.id,
-            preview = selected?.let { previewOrNull(it.id) },
+            preview = selected?.let { previewOrNull(repository, it.id) },
             markers = selected?.let { repository.listMarkers(it.id) }.orEmpty(),
             recentMarkerColors = repository.recentMarkerColors(),
             customIcons = repository.listCustomIcons().associateBy { it.id },
@@ -84,7 +137,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         )
     }
 
-    fun submitCloudAccount(email: String, password: String, name: String?, action: CloudAction?) {
+    fun submitCloudAccount(email: String, password: String, name: String?) {
         if (state.value.busy || !cloud.configured || accountForm.value == AccountFormState.Submitting) return
         mutableAccountForm.value = AccountFormState.Submitting
         viewModelScope.launch {
@@ -122,13 +175,9 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             }
             mutableCloudAccount.update { it.copy(email = accountEmail) }
             mutableAccountForm.value = AccountFormState.Success
-            if (action == null) {
-                mutableCloudNotice.value = CloudNotice.Message(
-                    if (registered) R.string.cloud_register_ok else R.string.cloud_login_ok,
-                )
-            } else {
-                cloudAction(action)
-            }
+            mutableCloudNotice.value = CloudNotice.Message(
+                if (registered) R.string.cloud_register_ok else R.string.cloud_login_ok,
+            )
         }
     }
 
@@ -139,7 +188,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun cloudSignOut() = cloudOperation { current ->
         cloud.signOut()
         mutableCloudAccount.update { it.copy(email = null) }
-        current to CloudNotice.Message(R.string.cloud_signed_out)
+        current.copy(library = null) to CloudNotice.Message(R.string.cloud_signed_out)
     }
 
     fun cloudAction(action: CloudAction) = cloudOperation { current -> performCloudAction(current, action) }
@@ -151,67 +200,80 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun createCloudWorld(request: CloudNotice.NewWorld, title: String) = cloudOperation { current ->
         val account = cloud.account()
         if (account != request.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
+        if (request.localWorldId != current.worldId) return@cloudOperation current to null
         saveCloud(current, account, CloudLink(request.id, 0), title)
     }
 
-    fun selectCloudWorld(library: CloudNotice.Library, world: CloudWorld) = cloudOperation { current ->
+    fun selectCloudWorld(library: CloudLibrary, world: CloudWorld) = cloudOperation { current ->
         val account = cloud.account()
         if (account != library.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
-        val archive = repository.archive
+        val local = current.worlds.firstOrNull { it.cloudLink(account)?.worldId == world.id }
+            ?: return@cloudOperation restoreCloud(current, account, world, UUID.randomUUID().toString())
+        val archive = repository(local.id).archive
         if (archive.hasLocalChanges(account)) {
-            return@cloudOperation current to CloudNotice.ConfirmRestore(account, world)
+            val title = local.title ?: getApplication<Application>().getString(R.string.world_default)
+            return@cloudOperation current to CloudNotice.ConfirmRestore(account, world, local.id, title)
         }
         if (archive.cloudLink(account) == world.link()) {
-            return@cloudOperation current to CloudNotice.Message(R.string.cloud_up_to_date)
+            return@cloudOperation activateWorld(current, local.id) to CloudNotice.Message(R.string.cloud_opened)
         }
-        restoreCloud(current, account, world)
+        restoreCloud(current, account, world, local.id)
     }
 
     fun confirmCloudRestore(restore: CloudNotice.ConfirmRestore) = cloudOperation { current ->
         val account = cloud.account()
         if (account != restore.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
-        restoreCloud(current, account, restore.world)
+        restoreCloud(current, account, restore.world, restore.localWorldId)
     }
 
     fun dismissCloudNotice(notice: CloudNotice) {
         mutableCloudNotice.compareAndSet(notice, null)
     }
 
-    private fun performCloudAction(current: MapsState, action: CloudAction): Pair<MapsState, CloudNotice> {
+    private fun performCloudAction(current: MapsState, action: CloudAction): Pair<MapsState, CloudNotice?> {
         val account = cloud.account()
         if (action == CloudAction.BROWSE) {
-            return current to CloudNotice.Library(account, cloud.worlds())
+            val library = CloudLibrary(account, cloud.worlds(), current.world?.cloudLink(account)?.worldId)
+            return current.copy(library = library) to null
         }
-        val link = repository.archive.cloudLink(account)
+        val link = current.world?.cloudLink(account)
             ?: return current to newWorldNotice(current, account)
         return saveCloud(current, account, link)
     }
 
     private fun newWorldNotice(current: MapsState, account: String): CloudNotice.NewWorld =
-        CloudNotice.NewWorld(account, UUID.randomUUID().toString(), current.selectedMap?.title.orEmpty())
+        CloudNotice.NewWorld(
+            account, UUID.randomUUID().toString(), current.worldId,
+            current.world?.title ?: getApplication<Application>().getString(R.string.world_default),
+        )
 
     private fun saveCloud(
         current: MapsState, account: String, link: CloudLink, title: String? = null,
     ): Pair<MapsState, CloudNotice> {
-        val archive = repository.archive
+        val archive = repository(current.worldId).archive
         val file = archive.temporaryFile()
         try {
             val fingerprint = archive.export(file)
             val saved = cloud.upload(file, link.worldId, link.revision, title)
             archive.recordUpload(account, saved.link(), fingerprint)
-            return current to CloudNotice.Message(R.string.cloud_saved, saved.version)
+            val updated = current.library?.takeIf { it.account == account }?.let {
+                it.copy(worlds = listOf(saved) + it.worlds.filterNot { world -> world.id == saved.id }, currentId = saved.id)
+            }
+            return current.copy(worlds = dao.listWorlds(), library = updated) to CloudNotice.Message(R.string.cloud_saved, saved.version)
         } finally {
             file.delete()
         }
     }
 
-    private fun restoreCloud(current: MapsState, account: String, world: CloudWorld): Pair<MapsState, CloudNotice> {
-        val archive = repository.archive
+    private fun restoreCloud(
+        current: MapsState, account: String, world: CloudWorld, localWorldId: String,
+    ): Pair<MapsState, CloudNotice> {
+        val archive = repository(localWorldId).archive
         val file = archive.temporaryFile()
         try {
             cloud.download(world, file)
-            archive.restore(file, account, world.link())
-            return readWorld(current) to CloudNotice.Message(R.string.cloud_restored, world.version)
+            archive.restore(file, account, world.link(), world.title)
+            return activateWorld(current, localWorldId) to CloudNotice.Message(R.string.cloud_restored, world.version)
         } finally {
             file.delete()
         }
@@ -219,9 +281,10 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
 
     private fun CloudWorld.link(): CloudLink = CloudLink(id, version.revision)
 
-    private fun cloudOperation(operation: (MapsState) -> Pair<MapsState, CloudNotice>) {
+    private fun cloudOperation(operation: (MapsState) -> Pair<MapsState, CloudNotice?>) {
         viewModelScope.launch {
-            runOperation(error = R.string.cloud_error) { current ->
+            var pendingNotice: CloudNotice? = null
+            val completed = runOperation(error = R.string.cloud_error) { current ->
                 val (result, notice) = try {
                     operation(current)
                 } catch (failure: CloudHttpException) {
@@ -229,7 +292,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
                         401 -> {
                             cloud.signOut()
                             mutableCloudAccount.update { it.copy(email = null) }
-                            current to CloudNotice.Message(R.string.cloud_login_required)
+                            current.copy(library = null) to CloudNotice.Message(R.string.cloud_login_required)
                         }
                         403 -> current to CloudNotice.Message(R.string.cloud_access_denied)
                         404 -> current to CloudNotice.Message(R.string.cloud_world_missing)
@@ -246,16 +309,18 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
                 } catch (failure: IllegalArgumentException) {
                     throw IOException("Invalid cloud data", failure)
                 }
-                mutableCloudNotice.value = notice
+                pendingNotice = notice
                 result
             }
+            if (completed) pendingNotice?.let { mutableCloudNotice.value = it }
         }
     }
 
     fun selectMap(id: String) {
         if (state.value.maps.none { it.id == id }) return
         updateMaps(R.string.map_storage_error) { current ->
-            val preview = previewOrNull(id)
+            val repository = repository(current.worldId)
+            val preview = previewOrNull(repository, id)
             val markers = repository.listMarkers(id)
             repository.selectMap(id)
             current.copy(selectedMapId = id, preview = preview, markers = markers)
@@ -263,7 +328,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun importMap(uri: Uri) = updateMaps(R.string.map_import_error) { current ->
-        val imported = repository.importMap(uri)
+        val imported = repository(current.worldId).importMap(uri)
         current.copy(
             maps = listOf(imported.map) + current.maps,
             selectedMapId = imported.map.id,
@@ -276,7 +341,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         val name = title.trim()
         if (name.isBlank() || state.value.maps.none { it.id == id }) return
         updateMaps(R.string.map_rename_error) { current ->
-            repository.renameMap(id, name)
+            repository(current.worldId).renameMap(id, name)
             current.copy(maps = current.maps.map { if (it.id == id) it.copy(title = name) else it })
         }
     }
@@ -284,6 +349,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun deleteMap(id: String) {
         if (state.value.maps.none { it.id == id }) return
         updateMaps(R.string.map_delete_error) { current ->
+            val repository = repository(current.worldId)
             val remaining = repository.deleteMap(id)
             current.copy(
                 maps = remaining.maps,
@@ -291,7 +357,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
                 preview = if (remaining.selectedId == current.selectedMapId) {
                     current.preview
                 } else {
-                    remaining.selectedId?.let(::previewOrNull)
+                    remaining.selectedId?.let { previewOrNull(repository, it) }
                 },
                 markers = remaining.markers,
                 groups = current.groups.filterNot { it.mapId == id },
@@ -302,7 +368,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun importCustomIcon(uri: Uri): Deferred<String?> = viewModelScope.async {
         var id: String? = null
         val saved = runOperation(error = null) { current ->
-            val icon = repository.importCustomIcon(uri)
+            val icon = repository(current.worldId).importCustomIcon(uri)
             id = icon.id
             current.copy(customIcons = mapOf(icon.id to icon) + current.customIcons)
         }
@@ -316,7 +382,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         if (mapId != null && stateBeforeSave.maps.none { it.id == mapId }) return
         if (!stateBeforeSave.containsGroup(parentId, mapId)) return
         updateMaps(R.string.group_save_error) { current ->
-            current.copy(groups = current.groups + repository.createGroup(mapId, parentId, name))
+            current.copy(groups = current.groups + repository(current.worldId).createGroup(mapId, parentId, name))
         }
     }
 
@@ -333,14 +399,14 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private fun updateGroup(group: ContentGroup) = updateMaps(R.string.group_save_error) { current ->
-        repository.updateGroup(group)
+        repository(current.worldId).updateGroup(group)
         current.copy(groups = current.groups.map { if (it.id == group.id) group else it })
     }
 
     fun deleteGroup(id: String) {
         val group = state.value.groups.find { it.id == id } ?: return
         updateMaps(R.string.group_save_error) { current ->
-            repository.deleteGroup(group)
+            repository(current.worldId).deleteGroup(group)
             current.copy(
                 groups = current.groups.filterNot { it.id == id }
                     .map { if (it.parentId == id) it.copy(parentId = null) else it },
@@ -356,7 +422,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             return@async false
         }
         runOperation(error = null) { current ->
-            val saved = repository.saveArticle(id, name, body, folderId)
+            val saved = repository(current.worldId).saveArticle(id, name, body, folderId)
             val articles = if (current.articles.any { it.id == id }) {
                 current.articles.map { if (it.id == id) saved else it }
             } else {
@@ -369,7 +435,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun deleteArticle(id: String) {
         if (state.value.articles.none { it.id == id }) return
         updateMaps(R.string.glossary_delete_error) { current ->
-            repository.deleteArticle(id)
+            repository(current.worldId).deleteArticle(id)
             current.copy(
                 articles = current.articles.filterNot { it.id == id },
                 markers = current.markers.map { marker ->
@@ -392,7 +458,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
             return@async false
         }
         runOperation(error = null) { current ->
-            val recentColors = repository.saveMarker(marker)
+            val recentColors = repository(current.worldId).saveMarker(marker)
             val markers = if (current.markers.any { it.id == marker.id }) {
                 current.markers.map { if (it.id == marker.id) marker else it }
             } else {
@@ -408,7 +474,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     fun deleteMarker(marker: MapMarker) {
         if (state.value.selectedMapId != marker.mapId) return
         updateMaps(R.string.marker_delete_error) { current ->
-            repository.deleteMarker(marker)
+            repository(current.worldId).deleteMarker(marker)
             current.copy(markers = current.markers.filterNot { it.id == marker.id })
         }
     }
@@ -417,7 +483,7 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         mutableState.update { it.copy(error = null) }
     }
 
-    private fun previewOrNull(id: String): Bitmap? =
+    private fun previewOrNull(repository: MapRepository, id: String): Bitmap? =
         try {
             repository.loadPreview(id)
         } catch (_: IOException) {
@@ -463,12 +529,14 @@ internal sealed interface AccountFormState {
     data class Error(@get:StringRes val text: Int, val accountCreated: Boolean = false) : AccountFormState
 }
 
+internal data class CloudLibrary(val account: String, val worlds: List<CloudWorld>, val currentId: String?)
+
 internal sealed interface CloudNotice {
     data class Message(@get:StringRes val text: Int, val version: CloudVersion? = null) : CloudNotice
 
-    data class Library(val account: String, val worlds: List<CloudWorld>) : CloudNotice
+    data class NewWorld(val account: String, val id: String, val localWorldId: String, val suggestedTitle: String) : CloudNotice
 
-    data class NewWorld(val account: String, val id: String, val suggestedTitle: String) : CloudNotice
-
-    data class ConfirmRestore(val account: String, val world: CloudWorld) : CloudNotice
+    data class ConfirmRestore(
+        val account: String, val world: CloudWorld, val localWorldId: String, val localTitle: String,
+    ) : CloudNotice
 }

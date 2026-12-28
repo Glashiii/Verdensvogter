@@ -36,6 +36,12 @@ internal object ArticleLinks {
         return Readable(text.toString(), links)
     }
 
+    fun remap(source: String, ids: Map<String, String>): String = anchor.replace(source) { match ->
+        val id = match.groups[2]!!
+        val offset = id.range.first - match.range.first
+        ids[id.value]?.let { match.value.replaceRange(offset, offset + id.value.length, it) } ?: match.value
+    }
+
     fun replaceSelection(
         source: String, selectionStart: Int, selectionEnd: Int, articleId: String, title: String,
     ): Replacement {

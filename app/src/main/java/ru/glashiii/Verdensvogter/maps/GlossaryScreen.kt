@@ -3,7 +3,10 @@ package ru.glashiii.Verdensvogter.maps
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import ru.glashiii.Verdensvogter.R
 import ru.glashiii.Verdensvogter.databinding.ViewGlossaryBinding
@@ -19,6 +22,7 @@ internal class GlossaryScreen(
     private val onShowReader: () -> Unit,
     private val onCloseReader: (Boolean) -> Unit,
 ) {
+    private val searchCollapsed = mutableSetOf<String>()
     private val articleTree: ContentTreeAdapter
     private var openArticleId = savedInstanceState?.getString(OPEN_ARTICLE)
     private var articleOpenedFromMap = savedInstanceState?.getBoolean(ARTICLE_FROM_MAP) ?: false
@@ -32,11 +36,23 @@ internal class GlossaryScreen(
         glossary.articleScroll.clipToOutline = true
         ViewCompat.setAccessibilityHeading(glossary.articleHeading, true)
         articleTree = ContentTreeAdapter(
-            onExpand = onToggleGroup,
+            onExpand = { id ->
+                if (glossary.search.text.isNullOrBlank()) {
+                    onToggleGroup(id)
+                } else {
+                    if (!searchCollapsed.remove(id)) searchCollapsed.add(id)
+                    render(mapsViewModel.state.value)
+                }
+            },
             onManage = dialogs::showActions,
             onOpenArticle = { openArticle(it, fromMap = false) },
         )
         glossary.articleList.adapter = articleTree
+        glossary.search.doAfterTextChanged {
+            searchCollapsed.clear()
+            render(mapsViewModel.state.value)
+            glossary.articleList.setSelection(0)
+        }
         glossary.addGlossaryFolder.setOnClickListener {
             dialogs.showName(R.string.folder_add) { title -> mapsViewModel.createGroup(null, null, title) }
         }
@@ -65,7 +81,15 @@ internal class GlossaryScreen(
         }
     }
 
+    fun closeSearch() {
+        if (glossary.search.hasFocus()) {
+            WindowCompat.getInsetsController(host.window, glossary.search).hide(WindowInsetsCompat.Type.ime())
+            glossary.search.clearFocus()
+        }
+    }
+
     fun openArticle(id: String, fromMap: Boolean) {
+        closeSearch()
         if (openArticleId != id) glossary.articleScroll.scrollTo(0, 0)
         openArticleId = id
         articleOpenedFromMap = fromMap
@@ -111,7 +135,15 @@ internal class GlossaryScreen(
                 }
             }
         }
-        val rows = contentRows(state.groups.filter { it.mapId == null }, state.articles, collapsedGroups)
+        val folders = state.groups.filter { it.mapId == null }
+        val query = glossary.search.text.toString().trim()
+        val rows = if (query.isEmpty()) {
+            contentRows(folders, state.articles, collapsedGroups)
+        } else {
+            searchGlossary(folders, state.articles, query, searchCollapsed)
+        }
+        glossary.searchBox.isVisible = folders.isNotEmpty() || state.articles.isNotEmpty() || query.isNotEmpty()
+        glossary.articleIntro.isVisible = state.ready && query.isEmpty()
         articleTree.submit(rows, !state.busy)
         val reading = isReading
         glossary.glossaryReader.isVisible = reading
@@ -142,6 +174,7 @@ internal class GlossaryScreen(
             )
         } else {
             glossary.articleListStatus.setText(when {
+                state.ready && query.isNotEmpty() -> R.string.glossary_no_results
                 state.ready -> R.string.glossary_empty
                 state.busy -> R.string.glossary_loading
                 else -> R.string.map_storage_error

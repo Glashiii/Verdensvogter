@@ -18,6 +18,32 @@ import ru.glashiii.Verdensvogter.R
 @RunWith(AndroidJUnit4::class)
 class InteractiveMapViewTest {
     @Test
+    fun markerPlacementRequiresATapInsideTheImage() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val map = newMapView()
+            map.showMap("map", Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888), emptyList())
+            val added = mutableListOf<MapPosition>()
+            map.onAddMarker = { added.add(it) }
+            fun tap(y: Float) {
+                val time = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(time, time, action, 270f, y, 0)
+                    try {
+                        map.onTouchEvent(event)
+                    } finally {
+                        event.recycle()
+                    }
+                }
+            }
+            tap(540f)
+            map.placingMarker = true
+            tap(50f)
+            tap(540f)
+            assertEquals(listOf(MapPosition(0.25, 0.5)), added)
+        }
+    }
+
+    @Test
     fun tappingOverlappingMarkersSelectsTheTopmostMarkerAfterZooming() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

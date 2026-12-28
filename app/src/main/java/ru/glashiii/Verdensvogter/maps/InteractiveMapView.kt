@@ -23,6 +23,7 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
     private var customIcons: Map<String, CustomMarkerIcon> = emptyMap()
     private var restoredCamera: Bundle? = null
 
+    var placingMarker = false
     var onMarkerTapped: ((MapMarker) -> Unit)? = null
     var onAddMarker: ((MapPosition) -> Unit)? = null
     var onZoomChanged: (() -> Unit)? = null
@@ -138,6 +139,12 @@ internal class InteractiveMapView(context: Context, attrs: AttributeSet) : View(
     }
 
     private fun handleTap(x: Float, y: Float) {
+        if (placingMarker) {
+            val position = viewport.positionAt(x, y) ?: return
+            performClick()
+            onAddMarker?.invoke(position)
+            return
+        }
         val marker = renderer.findMarker(markers, x, y) ?: return
         performClick()
         onMarkerTapped?.invoke(marker)

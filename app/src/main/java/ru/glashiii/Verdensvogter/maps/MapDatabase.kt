@@ -2,6 +2,7 @@ package ru.glashiii.Verdensvogter.maps
 
 import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -29,6 +30,7 @@ internal data class WorldEntity(
     val cloudRevision: Long? = null,
     val cloudFingerprint: String? = null,
     val cloudWorldId: String? = null,
+    val title: String? = null,
 )
 
 @Entity(
@@ -50,17 +52,19 @@ internal data class MapEntity(
     val importedAt: Long,
 )
 
-@Entity(tableName = "recent_marker_colors", indices = [Index(value = ["color"], unique = true)])
+@Entity(tableName = "recent_marker_colors", indices = [Index(value = ["worldId", "color"], unique = true)])
 internal data class RecentMarkerColor(
     val color: Int,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(defaultValue = "'local-world'") val worldId: String = WORLD_ID,
 )
 
-@Entity(tableName = "custom_marker_icons")
+@Entity(tableName = "custom_marker_icons", indices = [Index("worldId")])
 internal data class CustomMarkerIconEntity(
     @PrimaryKey val id: String,
     val title: String,
     val png: ByteArray,
+    @ColumnInfo(defaultValue = "'local-world'") val worldId: String = WORLD_ID,
 )
 
 @Dao
@@ -70,6 +74,22 @@ internal interface MapDao {
 
     @Query("SELECT * FROM worlds WHERE id = :id")
     fun world(id: String): WorldEntity?
+
+    @Query("SELECT * FROM worlds ORDER BY rowid")
+    fun listWorlds(): List<WorldEntity>
+
+    @Query("UPDATE worlds SET title = :title WHERE id = :id")
+    fun renameWorld(id: String, title: String)
+
+    @Query("""
+        SELECT id FROM maps WHERE worldId != :id
+        UNION SELECT id FROM content_groups WHERE worldId != :id
+        UNION SELECT id FROM glossary_articles WHERE worldId != :id
+        UNION SELECT id FROM custom_marker_icons WHERE worldId != :id
+        UNION SELECT map_markers.id FROM map_markers JOIN maps ON maps.id = map_markers.mapId
+            WHERE maps.worldId != :id
+    """)
+    fun otherWorldContentIds(id: String): List<String>
 
     @Query("DELETE FROM worlds WHERE id = :id")
     fun deleteWorld(id: String)
@@ -107,23 +127,23 @@ internal interface MapDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun recordMarkerColor(color: RecentMarkerColor)
 
-    @Query("SELECT color FROM recent_marker_colors ORDER BY id DESC")
-    fun recentMarkerColors(): List<Int>
+    @Query("SELECT color FROM recent_marker_colors WHERE worldId = :worldId ORDER BY id DESC")
+    fun recentMarkerColors(worldId: String): List<Int>
 
-    @Query("DELETE FROM recent_marker_colors WHERE id NOT IN (SELECT id FROM recent_marker_colors ORDER BY id DESC LIMIT :limit)")
-    fun trimRecentMarkerColors(limit: Int)
+    @Query("DELETE FROM recent_marker_colors WHERE worldId = :worldId AND id NOT IN (SELECT id FROM recent_marker_colors WHERE worldId = :worldId ORDER BY id DESC LIMIT :limit)")
+    fun trimRecentMarkerColors(worldId: String, limit: Int)
 
     @Insert
     fun insertCustomIcon(icon: CustomMarkerIconEntity)
 
-    @Query("SELECT * FROM custom_marker_icons ORDER BY rowid DESC")
-    fun listCustomIcons(): List<CustomMarkerIconEntity>
+    @Query("SELECT * FROM custom_marker_icons WHERE worldId = :worldId ORDER BY rowid DESC")
+    fun listCustomIcons(worldId: String): List<CustomMarkerIconEntity>
 
-    @Query("DELETE FROM custom_marker_icons")
-    fun clearCustomIcons()
+    @Query("DELETE FROM custom_marker_icons WHERE worldId = :worldId")
+    fun clearCustomIcons(worldId: String)
 
-    @Query("DELETE FROM recent_marker_colors")
-    fun clearRecentColors()
+    @Query("DELETE FROM recent_marker_colors WHERE worldId = :worldId")
+    fun clearRecentColors(worldId: String)
 
     @Query("SELECT * FROM glossary_articles WHERE worldId = :worldId ORDER BY rowid DESC")
     fun listArticles(worldId: String): List<GlossaryArticle>
@@ -152,13 +172,26 @@ internal interface MapDao {
         WorldEntity::class, MapEntity::class, MapMarker::class, RecentMarkerColor::class,
         CustomMarkerIconEntity::class, GlossaryArticle::class, ContentGroup::class,
     ],
-    version = 9,
+    version = 10,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4)],
 )
 internal abstract class MapDatabase : RoomDatabase() {
     abstract fun maps(): MapDao
 
     companion object {
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN title TEXT")
+                connection.execSQL("ALTER TABLE custom_marker_icons ADD COLUMN worldId TEXT NOT NULL DEFAULT 'local-world'")
+                connection.execSQL("CREATE INDEX index_custom_marker_icons_worldId ON custom_marker_icons(worldId)")
+                connection.execSQL("ALTER TABLE recent_marker_colors ADD COLUMN worldId TEXT NOT NULL DEFAULT 'local-world'")
+                connection.execSQL("DROP INDEX index_recent_marker_colors_color")
+                connection.execSQL(
+                    "CREATE UNIQUE INDEX index_recent_marker_colors_worldId_color ON recent_marker_colors(worldId, color)",
+                )
+            }
+        }
+
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE worlds ADD COLUMN cloudWorldId TEXT")
@@ -246,7 +279,7 @@ internal abstract class MapDatabase : RoomDatabase() {
         fun open(context: Context): MapDatabase =
             instance ?: Room.databaseBuilder(
                 context.applicationContext, MapDatabase::class.java, "verdensvogter.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build().also { instance = it }
     }
 }

@@ -5,6 +5,9 @@
         <item name="colorOnBackground">@color/vv_text</item>
         <item name="colorPrimary">@color/vv_primary</item>
         <item name="colorOnPrimary">@color/vv_on_primary</item>
+        <item name="colorSecondary">@color/vv_primary</item>
+        <item name="colorSurfaceContainerHighest">@color/vv_surface_high</item>
+        <item name="colorSurfaceVariant">@color/vv_surface_mid</item>
         <item name="colorPrimaryContainer">@color/vv_primary_container</item>
         <item name="colorOnPrimaryContainer">@color/vv_on_primary_container</item>
         <item name="colorSecondaryContainer">@color/vv_primary_container</item>

@@ -80,3 +80,19 @@ internal fun matchingGroupBranches(groups: List<ContentGroup>, query: String): L
     }
     return groups.filter { it.id in visible }
 }
+
+internal fun searchGlossary(
+    folders: List<ContentGroup>,
+    articles: List<GlossaryArticle>,
+    query: String,
+    collapsed: Set<String>,
+): List<ContentRow> {
+    val matches = articles.filter { it.title.contains(query, ignoreCase = true) }
+    val byId = folders.associateBy { it.id }
+    val branches = matchingGroupBranches(folders, query).mapTo(mutableSetOf()) { it.id }
+    for (article in matches) {
+        var id = article.folderId
+        while (id != null && branches.add(id)) id = byId[id]?.parentId
+    }
+    return contentRows(folders.filter { it.id in branches }, matches, collapsed)
+}

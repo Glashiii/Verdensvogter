@@ -1,0 +1,4 @@
+<resources>
+    <dimen name="intro_art_height">116dp</dimen>
+    <dimen name="intro_spacing">10dp</dimen>
+</resources>

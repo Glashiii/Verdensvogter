@@ -126,12 +126,15 @@ internal class MarkerEditorDialog : DialogFragment() {
             val groups = state.groups.filter { it.mapId == original.mapId }
             val group = groups.find { it.id == groupId }
             binding.markerGroup.text = group?.let { getString(R.string.group_assigned, it.title) }
-                ?: getString(R.string.group_none)
+                ?: getString(R.string.group_choose)
             val target = state.maps.find { it.id == linkedMapId && it.id != original.mapId }
             binding.markerMapLink.text = target?.let { getString(R.string.marker_linked_map, it.title) }
-                ?: getString(R.string.marker_no_map_link)
+                ?: getString(R.string.marker_choose_map)
             val editable = !state.busy && submission.pending == null && submission.iconImport.value == null
-            binding.markerMapLink.isEnabled = editable && state.maps.any { it.id != original.mapId }
+            binding.markerMapLink.isVisible = state.maps.any { it.id != original.mapId }
+            binding.markerMapLink.isEnabled = editable
+            binding.markerInsertLink.isVisible = state.articles.isNotEmpty()
+            binding.markerGroup.isVisible = groups.isNotEmpty()
             binding.markerInsertLink.isEnabled = editable
             binding.markerGroup.isEnabled = editable && groups.isNotEmpty()
             binding.markerShape.isEnabled = editable

@@ -51,7 +51,9 @@ internal class ArticleEditorDialog : DialogFragment() {
             val folders = state.groups.filter { it.mapId == null }
             val folder = folders.find { it.id == folderId }
             form.articleFolder.text = folder?.let { getString(R.string.folder_assigned, it.title) }
-                ?: getString(R.string.folder_root)
+                ?: getString(R.string.folder_choose)
+            form.articleFolder.isVisible = folders.isNotEmpty()
+            form.articleInsertLink.isVisible = state.articles.any { it.id != id }
             form.articleFolder.isEnabled = !state.busy && submission.pending == null && folders.isNotEmpty()
         }
         form.articleFolder.setOnClickListener {

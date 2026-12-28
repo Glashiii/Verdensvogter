@@ -1,5 +1,9 @@
 package ru.glashiii.Verdensvogter.maps
 
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
@@ -9,16 +13,30 @@ import ru.glashiii.Verdensvogter.R
 import ru.glashiii.Verdensvogter.databinding.ActivityMarkdownBinding
 import ru.glashiii.Verdensvogter.databinding.DialogLinkedMarkerBinding
 import ru.glashiii.Verdensvogter.databinding.DialogRenameMapBinding
+import ru.glashiii.Verdensvogter.databinding.ItemMapBinding
 import java.util.UUID
 
 internal class MapScreen(
     private val host: AppCompatActivity,
     private val binding: ActivityMarkdownBinding,
     private val mapsViewModel: MapsViewModel,
-    onImportMap: () -> Unit,
+    private val onImportMap: () -> Unit,
     private val onOpenArticle: (String) -> Unit,
 ) {
+    private val expandedBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setExpanded(false)
+    }
+    val expanded: Boolean get() = expandedBack.isEnabled
+
+    private val placementBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = cancelPlacement()
+    }
+
     init {
+        host.onBackPressedDispatcher.addCallback(host, expandedBack)
+        host.onBackPressedDispatcher.addCallback(host, placementBack)
+        binding.expandMap.setOnClickListener { setExpanded(true) }
+        binding.collapseMap.setOnClickListener { setExpanded(false) }
         binding.mapViewport.clipToOutline = true
         binding.loadMapButton.setOnClickListener {
             if (mapsViewModel.state.value.ready) {
@@ -27,7 +45,15 @@ internal class MapScreen(
                 mapsViewModel.loadMaps()
             }
         }
-        binding.mapListButton.setOnClickListener { showMapList() }
+        binding.mapListButton.setOnClickListener {
+            cancelPlacement()
+            showMapList()
+        }
+        binding.importMap.setOnClickListener {
+            cancelPlacement()
+            onImportMap()
+        }
+        binding.addMarkerButton.setOnClickListener { setPlacement(!binding.mapImage.placingMarker) }
         binding.markerListButton.setOnClickListener { showMarkerList() }
         binding.zoomInButton.setOnClickListener { binding.mapImage.zoomIn() }
         binding.zoomOutButton.setOnClickListener { binding.mapImage.zoomOut() }
@@ -37,21 +63,70 @@ internal class MapScreen(
         binding.mapImage.onAddMarker = ::addMarker
     }
 
+    fun setExpanded(value: Boolean) {
+        cancelPlacement()
+        expandedBack.isEnabled = value
+        binding.header.isVisible = !value
+        binding.currentWorld.isVisible = !value && binding.mapContent.isVisible
+        binding.navigationLine.isVisible = !value
+        binding.navigation.isVisible = !value
+        binding.collapseMap.isVisible = value
+        binding.mapTools.isVisible = !value && binding.mapImage.isVisible
+    }
+
+    fun cancelPlacement() {
+        if (binding.mapImage.placingMarker) setPlacement(false)
+    }
+
+    private fun setPlacement(active: Boolean) {
+        placementBack.isEnabled = active
+        binding.mapImage.placingMarker = active
+        binding.markerListButton.isVisible = !active
+        binding.mapAddMarkerHint.isVisible = active
+        binding.addMarkerButton.apply {
+            setImageResource(if (active) R.drawable.ic_close_24 else R.drawable.ic_pin_add_24)
+            contentDescription = host.getString(if (active) R.string.marker_place_cancel else R.string.marker_add)
+            androidx.appcompat.widget.TooltipCompat.setTooltipText(this, contentDescription)
+        }
+    }
+
     private fun showMapList() {
         val state = mapsViewModel.state.value
         if (state.busy || state.maps.isEmpty()) return
-        val selected = state.maps.indexOfFirst { it.id == state.selectedMapId }
-        MaterialAlertDialogBuilder(host)
-            .setTitle(R.string.map_list)
-            .setSingleChoiceItems(mapListLabels(state.maps), selected) { dialog, index ->
-                dialog.dismiss()
-                val mapId = state.maps[index].id
-                if (mapId != state.selectedMapId || state.preview == null) {
-                    mapsViewModel.selectMap(mapId)
+        val labels = mapListLabels(state.maps)
+        lateinit var dialog: AlertDialog
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = state.maps.size
+            override fun getItem(position: Int) = state.maps[position]
+            override fun getItemId(position: Int) = position.toLong()
+
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+                val row = recycled?.let(ItemMapBinding::bind)
+                    ?: ItemMapBinding.inflate(host.layoutInflater, parent, false)
+                val map = getItem(position)
+                val selected = map.id == state.selectedMapId && state.preview != null
+                row.title.text = labels[position]
+                row.current.isVisible = selected
+                row.openMap.setOnClickListener {
+                    dialog.dismiss()
+                    if (!selected) mapsViewModel.selectMap(map.id)
                 }
+                row.renameMap.setOnClickListener {
+                    dialog.dismiss()
+                    showMapRename(map)
+                }
+                row.deleteMap.setOnClickListener {
+                    dialog.dismiss()
+                    confirmMapDeletion(map)
+                }
+                return row.root
             }
-            .setNeutralButton(R.string.map_manage) { _, _ -> showMapManagement() }
-            .setNegativeButton(R.string.action_cancel, null)
+        }
+        dialog = MaterialAlertDialogBuilder(host)
+            .setTitle(R.string.map_list)
+            .setAdapter(adapter, null)
+            .setPositiveButton(R.string.add_map) { _, _ -> onImportMap() }
+            .setNegativeButton(R.string.marker_close, null)
             .show()
     }
 
@@ -67,25 +142,6 @@ internal class MapScreen(
                 host.getString(R.string.map_duplicate_title, map.title, index)
             }
         }.toTypedArray()
-    }
-
-    private fun showMapManagement() {
-        val maps = mapsViewModel.state.value.maps
-        if (maps.isEmpty()) return
-        MaterialAlertDialogBuilder(host)
-            .setTitle(R.string.map_manage)
-            .setItems(mapListLabels(maps)) { _, index ->
-                val map = maps[index]
-                MaterialAlertDialogBuilder(host)
-                    .setTitle(map.title)
-                    .setItems(arrayOf(host.getString(R.string.map_rename), host.getString(R.string.marker_delete))) { _, action ->
-                        if (action == 0) showMapRename(map) else confirmMapDeletion(map)
-                    }
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .show()
-            }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
     }
 
     private fun showMapRename(map: MapEntity) {
@@ -125,6 +181,7 @@ internal class MapScreen(
             .setNegativeButton(R.string.marker_close, null)
         if (state.markers.isEmpty()) {
             dialog.setMessage(R.string.marker_list_empty)
+            dialog.setPositiveButton(R.string.marker_add) { _, _ -> setPlacement(true) }
         } else {
             dialog.setItems(state.markers.map { it.title }.toTypedArray()) { _, index ->
                 val marker = state.markers[index]
@@ -139,6 +196,7 @@ internal class MapScreen(
         val state = mapsViewModel.state.value
         val mapId = state.selectedMapId ?: return
         if (state.busy || state.preview == null) return
+        cancelPlacement()
         editMarker(
             MapMarker(
                 id = UUID.randomUUID().toString(),
@@ -204,7 +262,9 @@ internal class MapScreen(
     }
 
     fun render(state: MapsState) {
-        binding.mapTitle.text = state.selectedMap?.title ?: host.getString(R.string.item_map)
+        binding.mapListButton.text = state.selectedMap?.title ?: host.getString(R.string.item_map)
+        binding.mapListButton.contentDescription = host.getString(R.string.map_switch, binding.mapListButton.text)
+        binding.importMap.isEnabled = !state.busy
         binding.mapListButton.isEnabled = !state.busy && state.maps.isNotEmpty()
         binding.loadMapButton.isEnabled = !state.busy
         binding.loadMapButton.setText(if (state.ready) R.string.add_map else R.string.retry_maps)
@@ -214,8 +274,15 @@ internal class MapScreen(
             state.selectedMapId, state.preview, visibleMarkers(state.markers, state.activeMapGroups), state.customIcons,
         )
         binding.mapImage.isVisible = state.preview != null
-        binding.mapAddMarkerHint.isVisible = !state.busy && state.preview != null && state.markers.isEmpty()
-        binding.mapTools.isVisible = state.preview != null
+        binding.expandMap.isEnabled = state.preview != null
+        if (state.preview == null) {
+            cancelPlacement()
+            if (expanded && !state.busy) setExpanded(false)
+        }
+        binding.mapViewport.setBackgroundResource(if (state.preview == null) 0 else R.drawable.bg_map_viewport)
+        binding.addMarkerButton.isEnabled = !state.busy
+        binding.markerListButton.text = host.getString(R.string.marker_count, state.markers.size)
+        binding.mapTools.isVisible = !expanded && state.preview != null
         binding.markerListButton.isEnabled = !state.busy
         updateZoomControls()
         val status = when {
@@ -226,11 +293,13 @@ internal class MapScreen(
             else -> null
         }
         binding.mapStatusPanel.isVisible = status != null
+        binding.mapIntro.isVisible = status == R.string.no_maps
         binding.mapStatusIcon.isVisible = status == R.string.no_maps
         status?.let(binding.mapStatus::setText)
         state.error?.let { error ->
             if (error != status || !binding.mapContent.isVisible) {
-                Snackbar.make(binding.mainContent, error, Snackbar.LENGTH_LONG).show()
+                Snackbar.make(binding.mainContent, error, Snackbar.LENGTH_LONG)
+                    .setAnchorView(binding.navigation.takeIf { it.isVisible }).show()
             }
             mapsViewModel.dismissError()
         }
