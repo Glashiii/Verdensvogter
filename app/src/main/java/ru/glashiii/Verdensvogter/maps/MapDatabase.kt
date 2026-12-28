@@ -28,6 +28,7 @@ internal data class WorldEntity(
     val cloudAccount: String? = null,
     val cloudRevision: Long? = null,
     val cloudFingerprint: String? = null,
+    val cloudWorldId: String? = null,
 )
 
 @Entity(
@@ -73,8 +74,8 @@ internal interface MapDao {
     @Query("DELETE FROM worlds WHERE id = :id")
     fun deleteWorld(id: String)
 
-    @Query("UPDATE worlds SET cloudAccount = :account, cloudRevision = :revision, cloudFingerprint = :fingerprint WHERE id = :id")
-    fun recordCloudVersion(id: String, account: String, revision: Long, fingerprint: String)
+    @Query("UPDATE worlds SET cloudAccount = :account, cloudWorldId = :worldId, cloudRevision = :revision, cloudFingerprint = :fingerprint WHERE id = :id")
+    fun recordCloudVersion(id: String, account: String, worldId: String, revision: Long, fingerprint: String)
 
     @Insert
     fun insertMap(map: MapEntity)
@@ -151,13 +152,19 @@ internal interface MapDao {
         WorldEntity::class, MapEntity::class, MapMarker::class, RecentMarkerColor::class,
         CustomMarkerIconEntity::class, GlossaryArticle::class, ContentGroup::class,
     ],
-    version = 8,
+    version = 9,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4)],
 )
 internal abstract class MapDatabase : RoomDatabase() {
     abstract fun maps(): MapDao
 
     companion object {
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN cloudWorldId TEXT")
+            }
+        }
+
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE worlds ADD COLUMN imageGeneration TEXT")
@@ -239,7 +246,7 @@ internal abstract class MapDatabase : RoomDatabase() {
         fun open(context: Context): MapDatabase =
             instance ?: Room.databaseBuilder(
                 context.applicationContext, MapDatabase::class.java, "verdensvogter.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build().also { instance = it }
     }
 }

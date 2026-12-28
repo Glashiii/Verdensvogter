@@ -18,9 +18,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import ru.glashiii.Verdensvogter.R
 import ru.glashiii.Verdensvogter.cloud.CloudClient
+import ru.glashiii.Verdensvogter.cloud.CloudEmailInUse
 import ru.glashiii.Verdensvogter.cloud.CloudHttpException
 import ru.glashiii.Verdensvogter.cloud.CloudVersion
+import ru.glashiii.Verdensvogter.cloud.CloudWorld
 import java.io.IOException
+import java.util.UUID
 
 internal data class MapsState(
     val maps: List<MapEntity> = emptyList(),
@@ -49,9 +52,17 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     val state = mutableState.asStateFlow()
     private val mutableCloudNotice = MutableStateFlow<CloudNotice?>(null)
     val cloudNotice = mutableCloudNotice.asStateFlow()
+    private val mutableCloudAccount = MutableStateFlow(CloudAccount(configured = cloud.configured))
+    val cloudAccount = mutableCloudAccount.asStateFlow()
+    private val mutableAccountForm = MutableStateFlow<AccountFormState>(AccountFormState.Idle)
+    val accountForm = mutableAccountForm.asStateFlow()
 
     init {
         loadMaps()
+        viewModelScope.launch {
+            val email = withContext(Dispatchers.IO) { cloud.signedInEmail() }
+            mutableCloudAccount.update { it.copy(loaded = true, email = email) }
+        }
     }
 
     fun loadMaps() = updateMaps(R.string.map_storage_error, ::readWorld)
@@ -73,33 +84,93 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
         )
     }
 
-    fun cloudSignedIn(): Boolean = cloud.signedIn()
-
-    fun cloudLogin(authUrl: String, backupUrl: String, email: String, password: String, action: CloudAction?) =
-        cloudOperation { current ->
-            try {
-                cloud.login(authUrl, backupUrl, email, password)
-            } catch (failure: CloudHttpException) {
-                if (failure.status in setOf(400, 401, 403)) {
-                    return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_failed)
+    fun submitCloudAccount(email: String, password: String, name: String?, action: CloudAction?) {
+        if (state.value.busy || !cloud.configured || accountForm.value == AccountFormState.Submitting) return
+        mutableAccountForm.value = AccountFormState.Submitting
+        viewModelScope.launch {
+            val genericFailure = AccountFormState.Error(R.string.cloud_auth_error)
+            var failure = genericFailure
+            var signedInEmail: String? = null
+            var registered = false
+            runOperation(error = null) { current ->
+                try {
+                    if (name != null) {
+                        cloud.register(name, email, password)
+                        registered = true
+                    }
+                    signedInEmail = cloud.login(email, password)
+                } catch (_: CloudEmailInUse) {
+                    failure = AccountFormState.Error(R.string.cloud_email_in_use)
+                } catch (response: CloudHttpException) {
+                    failure = when {
+                        response.status == 429 -> AccountFormState.Error(R.string.cloud_auth_rate_limited)
+                        name == null && response.status in setOf(400, 401, 403) ->
+                            AccountFormState.Error(R.string.cloud_login_failed)
+                        name != null && response.status == 400 -> AccountFormState.Error(R.string.cloud_register_invalid)
+                        else -> genericFailure
+                    }
+                } catch (error: Exception) {
+                    if (error !is IOException && error !is JSONException && error !is IllegalArgumentException) throw error
                 }
-                throw failure
+                current
             }
-            if (action == null) current to CloudNotice.Message(R.string.cloud_login_ok)
-            else performCloudAction(current, action)
+            val accountEmail = signedInEmail
+            if (accountEmail == null) {
+                if (registered) failure = AccountFormState.Error(R.string.cloud_registered_retry, accountCreated = true)
+                mutableAccountForm.value = failure
+                return@launch
+            }
+            mutableCloudAccount.update { it.copy(email = accountEmail) }
+            mutableAccountForm.value = AccountFormState.Success
+            if (action == null) {
+                mutableCloudNotice.value = CloudNotice.Message(
+                    if (registered) R.string.cloud_register_ok else R.string.cloud_login_ok,
+                )
+            } else {
+                cloudAction(action)
+            }
         }
+    }
+
+    fun resetAccountForm() {
+        if (accountForm.value != AccountFormState.Submitting) mutableAccountForm.value = AccountFormState.Idle
+    }
 
     fun cloudSignOut() = cloudOperation { current ->
         cloud.signOut()
+        mutableCloudAccount.update { it.copy(email = null) }
         current to CloudNotice.Message(R.string.cloud_signed_out)
     }
 
     fun cloudAction(action: CloudAction) = cloudOperation { current -> performCloudAction(current, action) }
 
+    fun nameNewCloudWorld() = cloudOperation { current ->
+        current to newWorldNotice(current, cloud.account())
+    }
+
+    fun createCloudWorld(request: CloudNotice.NewWorld, title: String) = cloudOperation { current ->
+        val account = cloud.account()
+        if (account != request.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
+        saveCloud(current, account, CloudLink(request.id, 0), title)
+    }
+
+    fun selectCloudWorld(library: CloudNotice.Library, world: CloudWorld) = cloudOperation { current ->
+        val account = cloud.account()
+        if (account != library.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
+        val archive = repository.archive
+        if (archive.hasLocalChanges(account)) {
+            return@cloudOperation current to CloudNotice.ConfirmRestore(account, world)
+        }
+        if (archive.cloudLink(account) == world.link()) {
+            return@cloudOperation current to CloudNotice.Message(R.string.cloud_up_to_date)
+        }
+        restoreCloud(current, account, world)
+    }
+
     fun confirmCloudRestore(restore: CloudNotice.ConfirmRestore) = cloudOperation { current ->
         val account = cloud.account()
         if (account != restore.account) return@cloudOperation current to CloudNotice.Message(R.string.cloud_login_required)
-        restoreCloud(current, account, restore.version)
+        restoreCloud(current, account, restore.world)
     }
 
     fun dismissCloudNotice(notice: CloudNotice) {
@@ -107,39 +178,46 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private fun performCloudAction(current: MapsState, action: CloudAction): Pair<MapsState, CloudNotice> {
-        val archive = repository.archive
         val account = cloud.account()
-        val base = archive.baseRevision(account)
-        if (action == CloudAction.SAVE) {
-            val file = archive.temporaryFile()
-            try {
-                val fingerprint = archive.export(file)
-                val saved = cloud.upload(file, base)
-                archive.recordUpload(account, saved.revision, fingerprint)
-                return current to CloudNotice.Message(R.string.cloud_saved, saved)
-            } finally {
-                file.delete()
-            }
+        if (action == CloudAction.BROWSE) {
+            return current to CloudNotice.Library(account, cloud.worlds())
         }
-        val latest = cloud.latest() ?: return current to CloudNotice.Message(R.string.cloud_empty)
-        if (archive.hasLocalChanges(account)) {
-            return current to CloudNotice.ConfirmRestore(account, latest)
-        }
-        if (latest.revision == base) return current to CloudNotice.Message(R.string.cloud_up_to_date)
-        return restoreCloud(current, account, latest)
+        val link = repository.archive.cloudLink(account)
+            ?: return current to newWorldNotice(current, account)
+        return saveCloud(current, account, link)
     }
 
-    private fun restoreCloud(current: MapsState, account: String, version: CloudVersion): Pair<MapsState, CloudNotice> {
+    private fun newWorldNotice(current: MapsState, account: String): CloudNotice.NewWorld =
+        CloudNotice.NewWorld(account, UUID.randomUUID().toString(), current.selectedMap?.title.orEmpty())
+
+    private fun saveCloud(
+        current: MapsState, account: String, link: CloudLink, title: String? = null,
+    ): Pair<MapsState, CloudNotice> {
         val archive = repository.archive
         val file = archive.temporaryFile()
         try {
-            cloud.download(version.revision, file)
-            archive.restore(file, account, version.revision)
-            return readWorld(current) to CloudNotice.Message(R.string.cloud_restored, version)
+            val fingerprint = archive.export(file)
+            val saved = cloud.upload(file, link.worldId, link.revision, title)
+            archive.recordUpload(account, saved.link(), fingerprint)
+            return current to CloudNotice.Message(R.string.cloud_saved, saved.version)
         } finally {
             file.delete()
         }
     }
+
+    private fun restoreCloud(current: MapsState, account: String, world: CloudWorld): Pair<MapsState, CloudNotice> {
+        val archive = repository.archive
+        val file = archive.temporaryFile()
+        try {
+            cloud.download(world, file)
+            archive.restore(file, account, world.link())
+            return readWorld(current) to CloudNotice.Message(R.string.cloud_restored, world.version)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun CloudWorld.link(): CloudLink = CloudLink(id, version.revision)
 
     private fun cloudOperation(operation: (MapsState) -> Pair<MapsState, CloudNotice>) {
         viewModelScope.launch {
@@ -148,7 +226,13 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
                     operation(current)
                 } catch (failure: CloudHttpException) {
                     when (failure.status) {
-                        401, 403 -> current to CloudNotice.Message(R.string.cloud_login_required)
+                        401 -> {
+                            cloud.signOut()
+                            mutableCloudAccount.update { it.copy(email = null) }
+                            current to CloudNotice.Message(R.string.cloud_login_required)
+                        }
+                        403 -> current to CloudNotice.Message(R.string.cloud_access_denied)
+                        404 -> current to CloudNotice.Message(R.string.cloud_world_missing)
                         409 -> current to if (failure.version == null) {
                             CloudNotice.Message(R.string.cloud_conflict)
                         } else {
@@ -368,10 +452,23 @@ internal class MapsViewModel(application: Application) : AndroidViewModel(applic
     }
 }
 
-internal enum class CloudAction { SAVE, RESTORE }
+internal enum class CloudAction { SAVE, BROWSE }
+
+internal data class CloudAccount(val configured: Boolean, val loaded: Boolean = false, val email: String? = null)
+
+internal sealed interface AccountFormState {
+    data object Idle : AccountFormState
+    data object Submitting : AccountFormState
+    data object Success : AccountFormState
+    data class Error(@get:StringRes val text: Int, val accountCreated: Boolean = false) : AccountFormState
+}
 
 internal sealed interface CloudNotice {
     data class Message(@get:StringRes val text: Int, val version: CloudVersion? = null) : CloudNotice
 
-    data class ConfirmRestore(val account: String, val version: CloudVersion) : CloudNotice
+    data class Library(val account: String, val worlds: List<CloudWorld>) : CloudNotice
+
+    data class NewWorld(val account: String, val id: String, val suggestedTitle: String) : CloudNotice
+
+    data class ConfirmRestore(val account: String, val world: CloudWorld) : CloudNotice
 }

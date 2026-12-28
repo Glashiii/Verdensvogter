@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 launch { mapsViewModel.cloudNotice.collect(cloudControls::showNotice) }
+                launch { mapsViewModel.cloudAccount.collect { cloudControls.render(mapsViewModel.state.value) } }
             }
         }
 

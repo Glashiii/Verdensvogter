@@ -11,6 +11,24 @@
         android:paddingEnd="24dp">
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/cloudNameField"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/cloud_name"
+            android:visibility="gone">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/cloudName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:autofillHints="personName"
+                android:inputType="textPersonName|textCapWords"
+                android:maxLength="255"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/cloudEmailField"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_email">
@@ -25,6 +43,7 @@
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/cloudPasswordField"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="@string/cloud_password">
@@ -39,29 +58,47 @@
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/cloudConfirmationField"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/cloud_auth_url">
+            android:hint="@string/cloud_password_confirmation"
+            android:visibility="gone">
 
             <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/cloudAuthUrl"
+                android:id="@+id/cloudConfirmation"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textUri"
-                android:maxLines="1" />
+                android:autofillHints="newPassword"
+                android:inputType="textPassword"
+                android:saveEnabled="false" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <com.google.android.material.textfield.TextInputLayout
+        <TextView
+            android:id="@+id/cloudAuthFeedback"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/cloud_backup_url">
+            android:layout_marginTop="8dp"
+            android:accessibilityLiveRegion="polite"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
 
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/cloudBackupUrl"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="textUri"
-                android:maxLines="1" />
-        </com.google.android.material.textfield.TextInputLayout>
+        <ProgressBar
+            android:id="@+id/cloudAuthProgress"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:contentDescription="@string/cloud_auth_progress"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/cloudAuthSwitch"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:text="@string/cloud_register" />
     </LinearLayout>
 </ScrollView>

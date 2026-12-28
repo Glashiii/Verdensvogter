@@ -21,6 +21,9 @@ import java.util.zip.ZipOutputStream
 
 internal const val WORLD_ID = "local-world"
 internal const val MAX_ARCHIVE_BYTES = 64L * 1024 * 1024
+private const val LEGACY_CLOUD_WORLD_ID = "00000000-0000-0000-0000-000000000000"
+
+internal data class CloudLink(val worldId: String, val revision: Long)
 
 internal class WorldArchive(
     private val context: Context,
@@ -32,8 +35,11 @@ internal class WorldArchive(
 
     fun temporaryFile(): File = File.createTempFile("world-", ".zip", context.cacheDir)
 
-    fun baseRevision(account: String): Long = dao.world(WORLD_ID)
-        ?.takeIf { it.cloudAccount == account }?.cloudRevision ?: 0
+    fun cloudLink(account: String): CloudLink? {
+        val world = dao.world(WORLD_ID)?.takeIf { it.cloudAccount == account } ?: return null
+        val revision = world.cloudRevision ?: return null
+        return CloudLink(world.cloudWorldId ?: LEGACY_CLOUD_WORLD_ID, revision)
+    }
 
     fun hasLocalChanges(account: String): Boolean {
         val world = dao.world(WORLD_ID)
@@ -65,14 +71,14 @@ internal class WorldArchive(
         return data.fingerprint()
     }
 
-    fun recordUpload(account: String, revision: Long, fingerprint: String) {
+    fun recordUpload(account: String, link: CloudLink, fingerprint: String) {
         database.runInTransaction {
             dao.insertWorld(WorldEntity(WORLD_ID))
-            dao.recordCloudVersion(WORLD_ID, account, revision, fingerprint)
+            dao.recordCloudVersion(WORLD_ID, account, link.worldId, link.revision, fingerprint)
         }
     }
 
-    fun restore(file: File, account: String, revision: Long) {
+    fun restore(file: File, account: String, link: CloudLink) {
         val generation = UUID.randomUUID().toString()
         val staged = directory(generation)
         if (!staged.mkdirs()) throw IOException("Could not stage map images")
@@ -87,7 +93,7 @@ internal class WorldArchive(
                 dao.clearRecentColors()
                 dao.insertWorld(
                     WorldEntity(
-                        WORLD_ID, data.selectedMapId, generation, account, revision, data.fingerprint(),
+                        WORLD_ID, data.selectedMapId, generation, account, link.revision, data.fingerprint(), link.worldId,
                     ),
                 )
                 data.maps.forEach(dao::insertMap)

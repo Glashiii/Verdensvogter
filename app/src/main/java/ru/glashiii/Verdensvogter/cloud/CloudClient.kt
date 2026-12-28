@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import org.json.JSONException
+import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.Call
 import retrofit2.Response
@@ -21,7 +22,9 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 import retrofit2.http.Streaming
+import ru.glashiii.Verdensvogter.BuildConfig
 import ru.glashiii.Verdensvogter.maps.MAX_ARCHIVE_BYTES
 import ru.glashiii.Verdensvogter.maps.copyBounded
 import java.io.File
@@ -36,9 +39,23 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal data class CloudVersion(val revision: Long, val savedAt: Long)
 
+internal data class CloudWorld(val id: String, val title: String, val version: CloudVersion)
+
 internal class CloudHttpException(val status: Int, val version: CloudVersion? = null) : IOException("Cloud HTTP status $status")
 
-internal class CloudClient(context: Context) {
+internal class CloudEmailInUse : IOException("An account already uses this email")
+
+internal data class CloudEndpoints(val auth: HttpUrl, val backups: HttpUrl) {
+    companion object {
+        fun configured(): CloudEndpoints? {
+            val auth = HttpUrl.parse(BuildConfig.CLOUD_AUTH_URL) ?: return null
+            val backups = HttpUrl.parse(BuildConfig.CLOUD_BACKUP_URL) ?: return null
+            return CloudEndpoints(auth, backups)
+        }
+    }
+}
+
+internal class CloudClient(context: Context, private val endpoints: CloudEndpoints? = CloudEndpoints.configured()) {
     private val sessionFile = SessionFile(context)
     private val http = OkHttpClient.Builder()
         .followRedirects(false)
@@ -48,52 +65,85 @@ internal class CloudClient(context: Context) {
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    fun signedIn(): Boolean = sessionFile.exists()
+    private val auth by lazy { retrofit(requireEndpoints().auth).create(AuthApi::class.java) }
+    private val backups by lazy { retrofit(requireEndpoints().backups).create(BackupApi::class.java) }
 
-    fun account(): String = sessionFile.load().account
+    val configured: Boolean
+        get() = endpoints != null
 
-    fun login(authUrl: String, backupUrl: String, email: String, password: String) {
-        val auth = endpoint(authUrl)
-        val backups = endpoint(backupUrl)
+    fun signedInEmail(): String? {
+        if (!configured || !sessionFile.exists()) return null
+        return try {
+            loadSession().email
+        } catch (_: IOException) {
+            signOut()
+            null
+        } catch (_: JSONException) {
+            signOut()
+            null
+        } catch (_: IllegalArgumentException) {
+            signOut()
+            null
+        }
+    }
+
+    fun account(): String = loadSession().account
+
+    fun register(name: String, email: String, password: String) {
+        val request = JSONObject().put("username", name).put("email", email).put("password", password)
+        val response = auth.register(request.requestBody()).execute()
+        if (response.code() == 409) {
+            response.errorBody()?.close()
+            throw CloudEmailInUse()
+        }
+        // The current auth service returns HTTP 200 and plain text for both outcomes.
+        response.requireBody().use {
+            when (it.string().trim()) {
+                "User added successfully" -> Unit
+                "User with this email already exists" -> throw CloudEmailInUse()
+                else -> throw IOException("Unrecognized registration response")
+            }
+        }
+    }
+
+    fun login(email: String, password: String): String {
+        val config = requireEndpoints()
         val body = JSONObject().put("email", email).put("password", password).requestBody()
-        val tokens = authService(auth).login(body).execute().requireBody().json()
-        sessionFile.save(Session(auth, backups, tokens.getString("accessToken"), tokens.getString("refreshToken")))
+        val tokens = auth.login(body).execute().requireBody().json()
+        val session = Session(
+            config.auth.toString(), config.backups.toString(), tokens.getString("accessToken"), tokens.getString("refreshToken"),
+        )
+        val accountEmail = session.email
+        sessionFile.save(session)
+        return accountEmail
     }
 
     fun signOut() = sessionFile.delete()
 
-    fun latest(): CloudVersion? = try {
-        authorized { api, token -> api.latest(token) }.json().version()
-    } catch (failure: CloudHttpException) {
-        if (failure.status == 404) null else throw failure
+    fun worlds(): List<CloudWorld> = authorized { api, token -> api.worlds(token) }.use { response ->
+        val entries = JSONArray(response.string())
+        List(entries.length()) { entries.getJSONObject(it).world() }
     }
 
-    fun upload(archive: File, baseRevision: Long): CloudVersion =
+    fun upload(archive: File, worldId: String, baseRevision: Long, title: String?): CloudWorld =
         authorized { api, token ->
-            api.upload(token, baseRevision, RequestBody.create(MediaType.get("application/zip"), archive))
-        }.json().version()
+            api.upload(token, worldId, baseRevision, title, RequestBody.create(MediaType.get("application/zip"), archive))
+        }.json().world().also { if (it.id != worldId) throw IOException("Cloud returned a different world") }
 
-    fun download(revision: Long, destination: File) {
-        authorized { api, token -> api.archive(token, revision) }.use { body ->
+    fun download(world: CloudWorld, destination: File) {
+        authorized { api, token -> api.archive(token, world.id, world.version.revision) }.use { body ->
             destination.outputStream().use { body.byteStream().copyBounded(it, MAX_ARCHIVE_BYTES) }
         }
     }
 
     private fun authorized(call: (BackupApi, String) -> Call<ResponseBody>): ResponseBody {
-        val session = sessionFile.load()
-        val api = retrofit(session.backupUrl).create(BackupApi::class.java)
-        val response = call(api, "Bearer ${session.accessToken}").execute()
+        val session = loadSession()
+        val response = call(backups, "Bearer ${session.accessToken}").execute()
         if (response.code() != 401) return response.requireBody()
         response.errorBody()?.close()
         val request = JSONObject().put("refreshToken", session.refreshToken).requestBody()
-        try {
-            val tokens = authService(session.authUrl).refresh(request).execute().requireBody().json()
-            val renewed = session.copy(
-                accessToken = tokens.getString("accessToken"), refreshToken = tokens.getString("refreshToken"),
-            )
-            if (renewed.account != session.account) throw IOException("Cloud account changed during refresh")
-            sessionFile.save(renewed)
-            return call(api, "Bearer ${renewed.accessToken}").execute().requireBody()
+        val tokens = try {
+            auth.refresh(request).execute().requireBody().json()
         } catch (failure: CloudHttpException) {
             if (failure.status in setOf(400, 401, 403)) {
                 sessionFile.delete()
@@ -101,22 +151,36 @@ internal class CloudClient(context: Context) {
             }
             throw failure
         }
+        val renewed = session.copy(
+            accessToken = tokens.getString("accessToken"), refreshToken = tokens.getString("refreshToken"),
+        )
+        if (renewed.account != session.account) {
+            signOut()
+            throw CloudHttpException(401)
+        }
+        sessionFile.save(renewed)
+        return call(backups, "Bearer ${renewed.accessToken}").execute().requireBody()
     }
 
-    private fun endpoint(value: String): String {
-        val url = HttpUrl.parse(value.trim()) ?: throw IOException("Invalid server URL")
-        val local = url.host() in setOf("10.0.2.2", "localhost", "127.0.0.1")
-        if ((!url.isHttps && !local) || url.username().isNotEmpty() || url.password().isNotEmpty() ||
-            url.query() != null || url.fragment() != null
-        ) throw IOException("Invalid server URL")
-        return url.toString().trimEnd('/') + "/"
+    private fun loadSession(): Session {
+        val config = requireEndpoints()
+        if (!sessionFile.exists()) throw CloudHttpException(401)
+        val session = sessionFile.load()
+        if (session.authUrl != config.auth.toString() || session.backupUrl != config.backups.toString()) {
+            signOut()
+            throw CloudHttpException(401)
+        }
+        return session
     }
 
-    private fun authService(url: String): AuthApi = retrofit(url).create(AuthApi::class.java)
+    private fun requireEndpoints(): CloudEndpoints = endpoints ?: throw IOException("Cloud is not configured")
 
-    private fun retrofit(url: String): Retrofit = Retrofit.Builder().baseUrl(url).client(http).build()
+    private fun retrofit(url: HttpUrl): Retrofit = Retrofit.Builder().baseUrl(url).client(http).build()
 
     private interface AuthApi {
+        @POST("auth/register")
+        fun register(@Body account: RequestBody): Call<ResponseBody>
+
         @POST("auth/login")
         fun login(@Body credentials: RequestBody): Call<ResponseBody>
 
@@ -125,19 +189,25 @@ internal class CloudClient(context: Context) {
     }
 
     private interface BackupApi {
-        @GET("backups/latest")
-        fun latest(@Header("Authorization") token: String): Call<ResponseBody>
+        @GET("backups/worlds")
+        fun worlds(@Header("Authorization") token: String): Call<ResponseBody>
 
-        @PUT("backups/latest")
+        @PUT("backups/worlds/{id}/latest")
         fun upload(
             @Header("Authorization") token: String,
+            @Path("id") id: String,
             @Header("X-Base-Revision") revision: Long,
+            @Query("title") title: String?,
             @Body archive: RequestBody,
         ): Call<ResponseBody>
 
         @Streaming
-        @GET("backups/{revision}/archive")
-        fun archive(@Header("Authorization") token: String, @Path("revision") revision: Long): Call<ResponseBody>
+        @GET("backups/worlds/{id}/{revision}/archive")
+        fun archive(
+            @Header("Authorization") token: String,
+            @Path("id") id: String,
+            @Path("revision") revision: Long,
+        ): Call<ResponseBody>
     }
 
     private data class Session(
@@ -146,13 +216,20 @@ internal class CloudClient(context: Context) {
         val accessToken: String,
         val refreshToken: String,
     ) {
+        val email: String
+            get() = claims().getString("email")
+
         val account: String
             get() {
-                val payload = accessToken.split('.').getOrNull(1) ?: throw IOException("Invalid access token")
-                val subject = JSONObject(String(Base64.decode(payload, Base64.URL_SAFE), Charsets.UTF_8)).getString("sub")
+                val subject = claims().getString("sub")
                 if (subject.toLongOrNull()?.let { it > 0 } != true) throw IOException("Invalid account ID")
-                return org.json.JSONArray(listOf(authUrl, backupUrl, subject)).toString()
+                return JSONArray(listOf(authUrl, backupUrl, subject)).toString()
             }
+
+        private fun claims(): JSONObject {
+            val payload = accessToken.split('.').getOrNull(1) ?: throw IOException("Invalid access token")
+            return JSONObject(String(Base64.decode(payload, Base64.URL_SAFE), Charsets.UTF_8))
+        }
 
         fun encode(): ByteArray = JSONObject().put("auth", authUrl).put("backup", backupUrl)
             .put("access", accessToken).put("refresh", refreshToken).toString().toByteArray(Charsets.UTF_8)
@@ -238,3 +315,5 @@ private fun Response<ResponseBody>.requireBody(): ResponseBody {
 private fun ResponseBody.json(): JSONObject = use { JSONObject(it.string()) }
 
 private fun JSONObject.version(): CloudVersion = CloudVersion(getLong("revision"), getLong("savedAt"))
+
+private fun JSONObject.world(): CloudWorld = CloudWorld(getString("id"), getString("title"), version())

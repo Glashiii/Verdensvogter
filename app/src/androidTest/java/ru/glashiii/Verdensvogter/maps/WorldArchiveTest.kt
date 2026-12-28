@@ -51,13 +51,14 @@ class WorldArchiveTest {
             original.saveMarker(marker)
             original.selectMap(map.id)
             val archive = File(root, "world.zip")
+            val link = CloudLink("647d36e5-e5dc-4bd9-bdfa-62bb40ff4a99", 1)
             val fingerprint = original.archive.export(archive)
-            original.archive.recordUpload("account-1", 1, fingerprint)
+            original.archive.recordUpload("account-1", link, fingerprint)
             assertFalse(original.archive.hasLocalChanges("account-1"))
             assertTrue(original.archive.hasLocalChanges("account-2"))
 
             restored.importMap(uri)
-            restored.archive.restore(archive, "account-1", 1)
+            restored.archive.restore(archive, "account-1", link)
             assertEquals(original.listMaps(), restored.listMaps())
             assertEquals(map.id, restored.selectedMapId())
             assertEquals(listOf(marker), restored.listMarkers(map.id))
@@ -65,14 +66,14 @@ class WorldArchiveTest {
             assertEquals(listOf(article), restored.listArticles())
             assertEquals(icon.id, restored.listCustomIcons().single().id)
             assertEquals(10, restored.loadPreview(linkedMap.id).width)
-            assertEquals(1L, restored.archive.baseRevision("account-1"))
+            assertEquals(link, restored.archive.cloudLink("account-1"))
             assertFalse(restored.archive.hasLocalChanges("account-1"))
             restored.renameMap(linkedMap.id, "Новое название")
             assertTrue(restored.archive.hasLocalChanges("account-1"))
 
             val invalid = File(root, "invalid.zip").apply { writeText("not an archive") }
-            assertThrows(IOException::class.java) { restored.archive.restore(invalid, "account-1", 2) }
-            assertEquals(1L, restored.archive.baseRevision("account-1"))
+            assertThrows(IOException::class.java) { restored.archive.restore(invalid, "account-1", link.copy(revision = 2)) }
+            assertEquals(link, restored.archive.cloudLink("account-1"))
             assertEquals("Новое название", restored.listMaps().first { it.id == linkedMap.id }.title)
             assertEquals(10, restored.loadPreview(map.id).width)
         } finally {
