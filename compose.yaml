@@ -1,0 +1,64 @@
+name: verdensvogter
+
+services:
+  auth-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: auth
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}
+    volumes:
+      - auth-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth -d auth"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  auth:
+    image: ${AUTH_IMAGE:-verdensvogter-auth:74dc8db}
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-db:5432/auth
+      SPRING_DATASOURCE_USERNAME: auth
+      SPRING_DATASOURCE_PASSWORD: ${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?Set JWT_PRIVATE_KEY}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?Set JWT_PUBLIC_KEY}
+      JWT_KEY_ID: ${JWT_KEY_ID:-verdensvogter-local}
+    ports:
+      - "127.0.0.1:8080:8080"
+  backup-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: verdensvogter
+      POSTGRES_USER: verdensvogter
+      POSTGRES_PASSWORD: ${BACKUP_DB_PASSWORD:?Set BACKUP_DB_PASSWORD}
+    volumes:
+      - backup-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U verdensvogter -d verdensvogter"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  backup:
+    build: ./backup-service
+    depends_on:
+      auth:
+        condition: service_started
+      backup-db:
+        condition: service_healthy
+    environment:
+      BACKUP_DB_URL: jdbc:postgresql://backup-db:5432/verdensvogter
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:?Set BACKUP_DB_PASSWORD}
+      AUTH_JWKS_URI: http://auth:8080/.well-known/jwks.json
+      AUTH_ISSUER: ${AUTH_ISSUER:-spring-auth-ms}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+    ports:
+      - "127.0.0.1:8082:8082"
+
+volumes:
+  auth-db:
+  backup-db:

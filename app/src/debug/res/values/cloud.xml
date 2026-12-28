@@ -1,0 +1,4 @@
+<resources>
+    <string name="cloud_auth_default" translatable="false">http://127.0.0.1:8080/</string>
+    <string name="cloud_backup_default" translatable="false">http://127.0.0.1:8082/</string>
+</resources>

@@ -1,0 +1,17 @@
+server:
+  port: 8082
+spring:
+  application:
+    name: verdensvogter-backup-service
+  datasource:
+    url: ${BACKUP_DB_URL:jdbc:postgresql://localhost:5436/verdensvogter}
+    username: ${BACKUP_DB_USER:verdensvogter}
+    password: ${BACKUP_DB_PASSWORD}
+  sql:
+    init:
+      mode: always
+backup:
+  auth:
+    jwks-uri: ${AUTH_JWKS_URI:http://localhost:8080/.well-known/jwks.json}
+    issuer: ${AUTH_ISSUER:spring-auth-ms}
+    audience: ${AUTH_AUDIENCE:}

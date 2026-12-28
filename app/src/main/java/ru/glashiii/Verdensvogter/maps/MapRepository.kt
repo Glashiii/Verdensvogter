@@ -21,6 +21,7 @@ internal class MapRepository(
 ) {
     private val dao = database.maps()
     private val images = File(context.filesDir, "maps")
+    val archive = WorldArchive(context, database, images, ::decodePreview)
 
     fun listMaps(): List<MapEntity> = dao.listMaps(WORLD_ID)
 
@@ -130,7 +131,8 @@ internal class MapRepository(
             title = imageTitle(uri, R.string.untitled_map),
             importedAt = System.currentTimeMillis(),
         )
-        if (!images.mkdirs() && !images.isDirectory) {
+        val directory = imageDirectory()
+        if (!directory.mkdirs() && !directory.isDirectory) {
             throw IOException("Could not create the map image directory")
         }
 
@@ -154,8 +156,9 @@ internal class MapRepository(
         }
     }
 
-    fun loadPreview(mapId: String): Bitmap {
-        val file = imageFile(mapId)
+    fun loadPreview(mapId: String): Bitmap = decodePreview(imageFile(mapId))
+
+    private fun decodePreview(file: File): Bitmap {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 // Keep the original file and bound the size of the decoded screen preview.
@@ -185,7 +188,9 @@ internal class MapRepository(
             ?: throw IOException("Could not decode the map image")
     }
 
-    private fun imageFile(mapId: String): File = File(images, mapId)
+    private fun imageDirectory(): File = dao.world(WORLD_ID)?.imageGeneration?.let { File(images, it) } ?: images
+
+    private fun imageFile(mapId: String): File = File(imageDirectory(), mapId)
 
     private fun imageTitle(uri: Uri, fallback: Int): String {
         val displayName = context.contentResolver.query(
@@ -202,7 +207,6 @@ internal class MapRepository(
     data class MapsAfterDeletion(val maps: List<MapEntity>, val selectedId: String?, val markers: List<MapMarker>)
 
     private companion object {
-        const val WORLD_ID = "local-world"
         const val PREVIEW_MAX_SIDE = 2048
         const val RECENT_COLOR_LIMIT = 8
         const val ICON_MAX_SIDE = 128

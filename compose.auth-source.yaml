@@ -1,0 +1,5 @@
+services:
+  auth:
+    build:
+      context: ./build/standalone-auth
+      dockerfile: ../../deploy/auth/Dockerfile

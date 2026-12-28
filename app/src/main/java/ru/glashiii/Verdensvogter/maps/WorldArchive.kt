@@ -1,0 +1,302 @@
+package ru.glashiii.Verdensvogter.maps
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+internal const val WORLD_ID = "local-world"
+internal const val MAX_ARCHIVE_BYTES = 64L * 1024 * 1024
+
+internal class WorldArchive(
+    private val context: Context,
+    private val database: MapDatabase,
+    private val images: File,
+    private val decodePreview: (File) -> Bitmap,
+) {
+    private val dao = database.maps()
+
+    fun temporaryFile(): File = File.createTempFile("world-", ".zip", context.cacheDir)
+
+    fun baseRevision(account: String): Long = dao.world(WORLD_ID)
+        ?.takeIf { it.cloudAccount == account }?.cloudRevision ?: 0
+
+    fun hasLocalChanges(account: String): Boolean {
+        val world = dao.world(WORLD_ID)
+        val data = readLocal()
+        val baseline = world?.takeIf { it.cloudAccount == account }?.cloudFingerprint
+        if (baseline == null) return data.maps.isNotEmpty() || data.articles.isNotEmpty() ||
+            data.groups.isNotEmpty() || data.icons.isNotEmpty()
+        return data.fingerprint() != baseline
+    }
+
+    fun export(file: File): String {
+        val data = readLocal()
+        val manifest = data.toJson().apply { put("selectedMapId", data.selectedMapId) }
+            .toString().toByteArray(Charsets.UTF_8)
+        if (manifest.size > MAX_MANIFEST_BYTES) throw IOException("World manifest is too large")
+        val directory = directory(dao.world(WORLD_ID)?.imageGeneration)
+        var imageBudget = MAX_IMAGE_BYTES
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("world.json"))
+            zip.write(manifest)
+            zip.closeEntry()
+            for (map in data.maps) {
+                zip.putNextEntry(ZipEntry("maps/${map.id}"))
+                imageBudget -= File(directory, map.id).inputStream().use { it.copyBounded(zip, imageBudget) }
+                zip.closeEntry()
+            }
+        }
+        if (file.length() > MAX_ARCHIVE_BYTES) throw IOException("World archive is too large")
+        return data.fingerprint()
+    }
+
+    fun recordUpload(account: String, revision: Long, fingerprint: String) {
+        database.runInTransaction {
+            dao.insertWorld(WorldEntity(WORLD_ID))
+            dao.recordCloudVersion(WORLD_ID, account, revision, fingerprint)
+        }
+    }
+
+    fun restore(file: File, account: String, revision: Long) {
+        val generation = UUID.randomUUID().toString()
+        val staged = directory(generation)
+        if (!staged.mkdirs()) throw IOException("Could not stage map images")
+        val previous = dao.world(WORLD_ID)
+        val previousMaps = dao.listMaps(WORLD_ID)
+        var committed = false
+        try {
+            val data = extract(file, staged)
+            database.runInTransaction {
+                dao.deleteWorld(WORLD_ID)
+                dao.clearCustomIcons()
+                dao.clearRecentColors()
+                dao.insertWorld(
+                    WorldEntity(
+                        WORLD_ID, data.selectedMapId, generation, account, revision, data.fingerprint(),
+                    ),
+                )
+                data.maps.forEach(dao::insertMap)
+                data.groups.forEach { dao.insertGroup(it.copy(parentId = null)) }
+                data.groups.filter { it.parentId != null }.forEach(dao::updateGroup)
+                data.articles.asReversed().forEach(dao::saveArticle)
+                data.icons.asReversed().forEach(dao::insertCustomIcon)
+                data.markers.forEach(dao::saveMarker)
+                data.recentColors.asReversed().forEach { dao.recordMarkerColor(RecentMarkerColor(it)) }
+            }
+            committed = true
+        } finally {
+            if (!committed) staged.deleteRecursively()
+        }
+        val previousGeneration = previous?.imageGeneration
+        if (previousGeneration != null) {
+            directory(previousGeneration).deleteRecursively()
+        } else {
+            previousMaps.forEach { File(images, it.id).delete() }
+        }
+    }
+
+    private fun extract(file: File, staged: File): Snapshot {
+        try {
+            ZipFile(file).use { zip -> require(zip.getEntry("world.json") != null) }
+            ZipInputStream(file.inputStream().buffered()).use { zip ->
+                require(zip.nextEntry?.name == "world.json")
+                val json = ByteArrayOutputStream()
+                zip.copyBounded(json, MAX_MANIFEST_BYTES.toLong())
+                zip.closeEntry()
+                val data = Snapshot.fromJson(JSONObject(json.toString(Charsets.UTF_8.name())))
+                val remaining = data.maps.associateBy { "maps/${it.id}" }.toMutableMap()
+                var budget = MAX_IMAGE_BYTES
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val map = requireNotNull(remaining.remove(entry.name))
+                    require(!entry.isDirectory)
+                    val destination = File(staged, map.id)
+                    destination.outputStream().use { output ->
+                        budget -= zip.copyBounded(output, budget)
+                        output.fd.sync()
+                    }
+                    decodePreview(destination).recycle()
+                    zip.closeEntry()
+                }
+                require(remaining.isEmpty())
+                return data
+            }
+        } catch (failure: JSONException) {
+            throw IOException("Invalid world manifest", failure)
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("Invalid world archive", failure)
+        }
+    }
+
+    private fun directory(generation: String?): File = generation?.let { File(images, it) } ?: images
+
+    private fun readLocal(): Snapshot {
+        val maps = dao.listMaps(WORLD_ID)
+        return Snapshot(
+            maps, dao.listGroups(WORLD_ID), dao.listArticles(WORLD_ID), dao.listCustomIcons(),
+            maps.flatMap { dao.listMarkers(it.id) }, dao.recentMarkerColors(), dao.selectedMapId(WORLD_ID),
+        )
+    }
+
+    private data class Snapshot(
+        val maps: List<MapEntity>,
+        val groups: List<ContentGroup>,
+        val articles: List<GlossaryArticle>,
+        val icons: List<CustomMarkerIconEntity>,
+        val markers: List<MapMarker>,
+        val recentColors: List<Int>,
+        val selectedMapId: String?,
+    ) {
+        fun fingerprint(): String = Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(toJson().toString().toByteArray(Charsets.UTF_8)),
+            Base64.NO_WRAP,
+        )
+
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("version", 1)
+            put("maps", maps.encode { map ->
+                put("id", map.id).put("title", map.title).put("importedAt", map.importedAt)
+            })
+            put("groups", groups.encode { group ->
+                put("id", group.id).put("title", group.title).put("mapId", group.mapId)
+                    .put("parentId", group.parentId).put("visible", group.visible)
+            })
+            put("articles", articles.encode { article ->
+                put("id", article.id).put("title", article.title).put("body", article.body)
+                    .put("folderId", article.folderId)
+            })
+            put("icons", icons.encode { icon ->
+                put("id", icon.id).put("title", icon.title).put("png", Base64.encodeToString(icon.png, Base64.NO_WRAP))
+            })
+            put("markers", markers.encode { marker ->
+                put("id", marker.id).put("mapId", marker.mapId).put("title", marker.title)
+                    .put("description", marker.description).put("x", marker.position.x).put("y", marker.position.y)
+                    .put("shape", marker.shape.name).put("color", marker.color).put("customIconId", marker.customIconId)
+                    .put("linkedMapId", marker.linkedMapId).put("linkedArticleId", marker.linkedArticleId)
+                    .put("groupId", marker.groupId)
+            })
+            put("recentColors", JSONArray(recentColors))
+        }
+
+        companion object {
+            fun fromJson(json: JSONObject): Snapshot {
+                require(json.getInt("version") == 1)
+                val maps = json.decode("maps") {
+                    val id = getString("id")
+                    require(UUID.fromString(id).toString() == id)
+                    MapEntity(id, WORLD_ID, getString("title"), getLong("importedAt"))
+                }
+                val groups = json.decode("groups") {
+                    ContentGroup(
+                        getString("id"), WORLD_ID, nullableString("mapId"), nullableString("parentId"),
+                        getString("title"), getBoolean("visible"),
+                    )
+                }
+                val articles = json.decode("articles") {
+                    GlossaryArticle(getString("id"), WORLD_ID, getString("title"), getString("body"), nullableString("folderId"))
+                }
+                val icons = json.decode("icons") {
+                    val png = Base64.decode(getString("png"), Base64.NO_WRAP)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+                    require(bounds.outWidth in 1..128 && bounds.outHeight in 1..128 && bounds.outMimeType == "image/png")
+                    requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size)).recycle()
+                    CustomMarkerIconEntity(getString("id"), getString("title"), png)
+                }
+                val markers = json.decode("markers") {
+                    MapMarker(
+                        getString("id"), getString("mapId"), MapPosition(getDouble("x"), getDouble("y")),
+                        getString("title"), getString("description"), nullableString("linkedMapId"),
+                        MarkerShape.valueOf(getString("shape")), if (isNull("color")) null else getInt("color"),
+                        nullableString("customIconId"), nullableString("linkedArticleId"), nullableString("groupId"),
+                    )
+                }
+                val colors = json.getJSONArray("recentColors")
+                require(colors.length() <= 8)
+                return Snapshot(
+                    maps, groups, articles, icons, markers, List(colors.length(), colors::getInt),
+                    json.nullableString("selectedMapId"),
+                ).also { it.validateReferences() }
+            }
+        }
+
+        private fun validateReferences() {
+            val mapIds = maps.map { it.id }.toSet()
+            val groupById = groups.associateBy { it.id }
+            val articleIds = articles.map { it.id }.toSet()
+            val iconIds = icons.map { it.id }.toSet()
+            require(mapIds.size == maps.size && groupById.size == groups.size)
+            require(articleIds.size == articles.size && iconIds.size == icons.size)
+            require(markers.map { it.id }.toSet().size == markers.size)
+            require(selectedMapId == null || selectedMapId in mapIds)
+            val depths = mutableMapOf<String, Int>()
+            for (group in groups) {
+                require(group.mapId == null || group.mapId in mapIds)
+                val path = mutableSetOf<String>()
+                var current: ContentGroup? = group
+                while (current != null && current.id !in depths) {
+                    require(path.add(current.id) && path.size <= MAX_GROUP_DEPTH)
+                    val parent = current.parentId?.let { requireNotNull(groupById[it]) }
+                    require(parent == null || parent.mapId == current.mapId)
+                    current = parent
+                }
+                var depth = current?.let { depths.getValue(it.id) } ?: 0
+                for (id in path.reversed()) {
+                    depth += 1
+                    require(depth <= MAX_GROUP_DEPTH)
+                    depths[id] = depth
+                }
+            }
+            for (article in articles) {
+                require(article.folderId == null || groupById[article.folderId]?.let { it.mapId == null } == true)
+            }
+            for (marker in markers) {
+                require(marker.mapId in mapIds && (marker.linkedMapId == null || marker.linkedMapId in mapIds))
+                require(marker.linkedArticleId == null || marker.linkedArticleId in articleIds)
+                require(marker.customIconId == null || marker.customIconId in iconIds)
+                require(marker.groupId == null || groupById[marker.groupId]?.mapId == marker.mapId)
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+        const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
+        const val MAX_GROUP_DEPTH = 256
+    }
+}
+
+private fun JSONObject.nullableString(key: String): String? = if (isNull(key)) null else getString(key)
+
+private fun <T> List<T>.encode(write: JSONObject.(T) -> Unit): JSONArray =
+    JSONArray().also { array -> forEach { array.put(JSONObject().apply { write(it) }) } }
+
+private fun <T> JSONObject.decode(key: String, read: JSONObject.() -> T): List<T> =
+    getJSONArray(key).let { array -> List(array.length()) { read(array.getJSONObject(it)) } }
+
+internal fun InputStream.copyBounded(output: OutputStream, limit: Long): Long {
+    var total = 0L
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = read(buffer)
+        if (count == -1) return total
+        total += count
+        if (total > limit) throw IOException("Cloud data exceeds its size limit")
+        output.write(buffer, 0, count)
+    }
+}

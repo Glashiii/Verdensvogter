@@ -24,6 +24,10 @@ import androidx.sqlite.execSQL
 internal data class WorldEntity(
     @PrimaryKey val id: String,
     val selectedMapId: String? = null,
+    val imageGeneration: String? = null,
+    val cloudAccount: String? = null,
+    val cloudRevision: Long? = null,
+    val cloudFingerprint: String? = null,
 )
 
 @Entity(
@@ -62,6 +66,15 @@ internal data class CustomMarkerIconEntity(
 internal interface MapDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insertWorld(world: WorldEntity)
+
+    @Query("SELECT * FROM worlds WHERE id = :id")
+    fun world(id: String): WorldEntity?
+
+    @Query("DELETE FROM worlds WHERE id = :id")
+    fun deleteWorld(id: String)
+
+    @Query("UPDATE worlds SET cloudAccount = :account, cloudRevision = :revision, cloudFingerprint = :fingerprint WHERE id = :id")
+    fun recordCloudVersion(id: String, account: String, revision: Long, fingerprint: String)
 
     @Insert
     fun insertMap(map: MapEntity)
@@ -105,6 +118,12 @@ internal interface MapDao {
     @Query("SELECT * FROM custom_marker_icons ORDER BY rowid DESC")
     fun listCustomIcons(): List<CustomMarkerIconEntity>
 
+    @Query("DELETE FROM custom_marker_icons")
+    fun clearCustomIcons()
+
+    @Query("DELETE FROM recent_marker_colors")
+    fun clearRecentColors()
+
     @Query("SELECT * FROM glossary_articles WHERE worldId = :worldId ORDER BY rowid DESC")
     fun listArticles(worldId: String): List<GlossaryArticle>
 
@@ -132,13 +151,22 @@ internal interface MapDao {
         WorldEntity::class, MapEntity::class, MapMarker::class, RecentMarkerColor::class,
         CustomMarkerIconEntity::class, GlossaryArticle::class, ContentGroup::class,
     ],
-    version = 7,
+    version = 8,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4)],
 )
 internal abstract class MapDatabase : RoomDatabase() {
     abstract fun maps(): MapDao
 
     companion object {
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN imageGeneration TEXT")
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN cloudAccount TEXT")
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN cloudRevision INTEGER")
+                connection.execSQL("ALTER TABLE worlds ADD COLUMN cloudFingerprint TEXT")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -211,6 +239,7 @@ internal abstract class MapDatabase : RoomDatabase() {
         fun open(context: Context): MapDatabase =
             instance ?: Room.databaseBuilder(
                 context.applicationContext, MapDatabase::class.java, "verdensvogter.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
+            ).addMigrations(MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .build().also { instance = it }
     }
 }

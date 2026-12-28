@@ -1,0 +1,30 @@
+<resources>
+    <string name="cloud_auth_default" translatable="false"></string>
+    <string name="cloud_backup_default" translatable="false"></string>
+    <string name="cloud_account">Облачный аккаунт</string>
+    <string name="cloud_save">Сохранить в облако</string>
+    <string name="cloud_restore">Обновить из облака</string>
+    <string name="cloud_login">Войти</string>
+    <string name="cloud_logout">Выйти</string>
+    <string name="cloud_account_active">Вы вошли в облачный аккаунт.</string>
+    <string name="cloud_auth_url">Адрес сервиса входа</string>
+    <string name="cloud_backup_url">Адрес сервиса копий</string>
+    <string name="cloud_email">Электронная почта</string>
+    <string name="cloud_password">Пароль</string>
+    <string name="cloud_login_failed">Проверьте почту и пароль.</string>
+    <string name="cloud_login_ok">Вход выполнен.</string>
+    <string name="cloud_login_required">Войдите в облачный аккаунт ещё раз.</string>
+    <string name="cloud_signed_out">Вы вышли из облачного аккаунта.</string>
+    <string name="cloud_field_required">Заполните поле</string>
+    <string name="cloud_error">Не удалось выполнить операцию. Проверьте адреса серверов и подключение.</string>
+    <string name="cloud_empty">В облаке пока нет копии мира.</string>
+    <string name="cloud_saved">Мир сохранён в облако. Версия %1$d · %2$s</string>
+    <string name="cloud_restored">Мир обновлён из облака. Версия %1$d · %2$s</string>
+    <string name="cloud_up_to_date">На устройстве уже последняя версия мира.</string>
+    <string name="cloud_conflict">В облаке есть другая версия. Сохранение отменено. Откройте «Обновить из облака», чтобы проверить её.</string>
+    <string name="cloud_conflict_version">В облаке версия %1$d от %2$s. Сохранение отменено. Откройте «Обновить из облака», чтобы проверить её.</string>
+    <string name="cloud_too_large">Копия превышает допустимый размер 64 МБ.</string>
+    <string name="cloud_confirm_title">Заменить мир на устройстве?</string>
+    <string name="cloud_confirm_message">Будет загружена версия %1$d от %2$s. Локальные изменения будут заменены содержимым облачной копии.</string>
+    <string name="cloud_confirm_action">Заменить</string>
+</resources>

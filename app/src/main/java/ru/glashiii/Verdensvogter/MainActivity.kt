@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import ru.glashiii.Verdensvogter.cloud.CloudControls
 import ru.glashiii.Verdensvogter.databinding.ActivityMarkdownBinding
 import ru.glashiii.Verdensvogter.maps.GlossaryScreen
 import ru.glashiii.Verdensvogter.maps.GroupDialogs
@@ -28,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private val mapsViewModel: MapsViewModel by viewModels()
     private lateinit var binding: ActivityMarkdownBinding
     private lateinit var mapScreen: MapScreen
+    private lateinit var cloudControls: CloudControls
     private lateinit var glossaryScreen: GlossaryScreen
     private lateinit var markerGroupsMenu: MarkerGroupsMenu
     private val collapsedGroups = mutableSetOf<String>()
@@ -68,16 +70,24 @@ class MainActivity : AppCompatActivity() {
             onImportMap = { selectMapImage.launch(arrayOf("image/*")) },
             onOpenArticle = { glossaryScreen.openArticle(it, fromMap = true) },
         )
+        cloudControls = CloudControls(this, binding, mapsViewModel) {
+            collapsedGroups.clear()
+            showRoot(true)
+        }
         configureDrawer()
         onBackPressedDispatcher.addCallback(this, articleBack)
         showMaps(savedInstanceState?.getBoolean(SHOW_MAPS, true) ?: true)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                mapsViewModel.state.collect { state ->
-                    mapScreen.render(state)
-                    markerGroupsMenu.render(state)
-                    glossaryScreen.render(state)
+                launch {
+                    mapsViewModel.state.collect { state ->
+                        mapScreen.render(state)
+                        markerGroupsMenu.render(state)
+                        glossaryScreen.render(state)
+                        cloudControls.render(state)
+                    }
                 }
+                launch { mapsViewModel.cloudNotice.collect(cloudControls::showNotice) }
             }
         }
 
@@ -117,6 +127,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cloudControls.dismiss()
         markerGroupsMenu.dismiss()
         super.onDestroy()
     }
